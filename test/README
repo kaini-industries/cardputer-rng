@@ -4,8 +4,8 @@ Run the following from the project root with Python 3.11 and Clang with C++20.
     pio run -e cardputer-adv
     python3 tools/test_host.py
     python3 -m unittest discover -s test -p 'test_*.py' -v
-    python3 tools/verify_firmware.py
-    python3 tools/verify_firmware.py bin/cardputer-adv
+    python3 tools/verify_firmware.py --slot-size 0xc0000
+    python3 tools/verify_firmware.py --slot-size 0xc0000 bin/cardputer-adv
 
 The six C++ host suites use AddressSanitizer and UndefinedBehaviorSanitizer.
 They compile the project's sources with synthetic peripherals in host/stubs
@@ -27,15 +27,15 @@ Set CXX to choose a different compatible compiler. No board is required.
   app.cpp        Runs the real application with simulated hardware. Checks
                  startup, immediate generation, the +IMU label, cancellation
                  before the final block, regeneration, controller failure,
-                 the idle coin, coin outcomes, keyboard hints, picker restoration,
+                 single flips, match and rematch hints, picker restoration,
                  screen clearing, USB confirmation, slow transfers and cancellation.
   keyboard.cpp   Runs the pinned ADV keyboard reader with a simulated TCA8418.
                  One driver error is expected during the missing-device test.
                  Checks startup, modifiers, one-key Back, both orders of Fn and backtick,
                  two taps with Fn held, overlapping Back and Enter presses,
                  G0 with a full queue, a failed event count read, an immediate
-                 fresh selection after G0, USB confirmation and keyboard cancellation
-                 during a transfer.
+                 fresh selection after G0, pair rolls with the 2 key, best-of-three
+                 scoring, USB confirmation and keyboard cancellation during a transfer.
 
 test_firmware.py checks that packaging rejects incomplete releases, damaged
 or incompatible images, stale builds and oversized Launcher apps when a slot
@@ -58,8 +58,11 @@ Optional extended checks
 
 Run after PlatformIO has installed all pinned dependencies. These tests exercise
 the actual BMI270 driver on a simulated I2C bus, compare 4,096 deterministic
-sessions with an independent reference, render every die face, simulate 1,000
-rounds with the ADV keyboard driver and check USB cancellation and retry timing.
+sessions with an independent reference, simulate 1,000 rounds with the ADV
+keyboard driver and check USB cancellation and retry timing. Game checks cover
+all 160 single-die faces, independent retries for paired dice, the 2d100 maximum,
+both celebrations, all six best-of-three outcomes and rematches. They compare
+the score, winner, totals and dice breakdown against expected display pixels.
 The pinned M5Unified headers may print an MPU6886 override warning in this test.
 
 For an attached ADV, close other serial monitors and use a trusted local machine

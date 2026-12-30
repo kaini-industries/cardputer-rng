@@ -2,13 +2,19 @@
 
 [![Cardputer ADV firmware](https://github.com/kaini-industries/cardputer-rng/actions/workflows/firmware.yml/badge.svg?branch=main)](https://github.com/kaini-industries/cardputer-rng/actions/workflows/firmware.yml)
 
-Flip a coin, roll a d100, or explore a 256-byte random key on a stock [M5Stack Cardputer ADV](https://docs.m5stack.com/en/core/Cardputer-Adv). The app runs on battery using the ESP32-S3 hardware random number generator and the built-in BMI270 motion sensor. No wiring, network connection, or shaking required.
+Play heads vs. tails, roll one or two dice, or explore a 256-byte random key on a stock [M5Stack Cardputer ADV](https://docs.m5stack.com/en/core/Cardputer-Adv). The app runs on battery using the ESP32-S3 hardware random number generator and the built-in BMI270 motion sensor. No wiring, network connection, or shaking required.
 
-[Download v0.4](https://github.com/kaini-industries/cardputer-rng/releases/tag/v0.4) · [Project ZIP](https://github.com/kaini-industries/cardputer-rng/archive/refs/heads/main.zip) · [Install](#install) · [Controls](#controls) · [Build and test](#build-and-test)
+[v0.5 Launcher BIN](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.5/Cardputer-RNG-ADV-v0.5.bin) · [v0.5 release notes](https://github.com/kaini-industries/cardputer-rng/releases/tag/v0.5) · [Project ZIP (main)](https://github.com/kaini-industries/cardputer-rng/archive/refs/heads/main.zip) · [Install](#install) · [Controls](#controls) · [Build and test](#build-and-test)
 
-![Cardputer ADV main menu, gold mystery coin, and seven dice choices](docs/images/adv-games.png)
+![A 2–1 win for heads, two sixes totaling 12, and a natural 20 on a single d20](docs/images/adv-games.png)
 
-[See all 12 simulated screens](docs/images/adv-screens.png), rendered from the 240 × 135 framebuffer with test data.
+## What's new in v0.5
+
+- **Double dice.** Highlight a die and press **2** to roll a pair. The big number is the total. The two rolls appear underneath. Press **Enter** to reroll the pair.
+- **Best of three.** Open **Flip a Coin** and press **Space**. Call heads or tails, then flip with **Enter**. The first side to score twice wins. Press **Enter** again for the first flip of a rematch.
+- **Gold celebrations.** Matching dice earn **DOUBLES!** A 20 on a single d20 earns **NAT 20!** A pair totaling 20 doesn't count as a natural 20.
+
+[See all 15 simulated screens](docs/images/adv-screens.png), rendered from the 240 × 135 framebuffer with test data.
 
 > [!WARNING]
 > **Upgrading from v0.1 or v0.2?** Leave the expansion bus disconnected. The old transistor circuit can exceed the [ESP32-S3 GPIO voltage limit](https://docs.espressif.com/projects/esp-faq/en/latest/hardware-related/hardware-design.html#what-is-the-voltage-tolerance-of-gpios-of-esp-chips). Power off the board and unplug USB before removing any old wiring.
@@ -19,13 +25,13 @@ This build targets the **Cardputer ADV only**. Back up anything you want to keep
 
 ### Keep bmorcelli Launcher
 
-Copy [`Cardputer-RNG-ADV-v0.4.bin`](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.4/Cardputer-RNG-ADV-v0.4.bin) to the SD card and install it from [Launcher](https://github.com/bmorcelli/Launcher). This is the same app as [`firmware.bin`](bin/cardputer-adv/firmware.bin) in the project. Leave **Boot to Launcher** enabled. The standalone flash and PlatformIO upload instructions below replace Launcher.
+Copy [`Cardputer-RNG-ADV-v0.5.bin`](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.5/Cardputer-RNG-ADV-v0.5.bin) to your SD card. It's the same app as [`firmware.bin`](bin/cardputer-adv/firmware.bin) in this v0.5 checkout. Install it from [Launcher](https://github.com/bmorcelli/Launcher) and leave **Boot to Launcher** enabled. The standalone flash and PlatformIO upload instructions below replace Launcher.
 
-Slot sizes depend on your installed apps. To check a 768 KiB slot, run `python3 tools/verify_firmware.py --slot-size 0xc0000 bin/cardputer-adv` from the project root. Substitute your slot size in bytes if it differs.
+The included v0.5 app uses **782,352 bytes**, leaving **4,080 bytes free** in a 768 KiB slot. Slot sizes depend on your installed apps. Check the image with `python3 tools/verify_firmware.py --slot-size 0xc0000 bin/cardputer-adv` from the project root. Substitute your slot size in bytes if it differs.
 
 ### Standalone installation
 
-1. Extract [`cardputer-adv-v0.4-firmware.zip`](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.4/cardputer-adv-v0.4-firmware.zip) and open the folder containing `SHA256SUMS` in a terminal. If you're using the project ZIP, open [`bin/cardputer-adv/`](bin/cardputer-adv/) instead. Keep the four images, [manifest](bin/cardputer-adv/manifest.json), and [checksums](bin/cardputer-adv/SHA256SUMS) together.
+1. Extract [`cardputer-adv-v0.5-firmware.zip`](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.5/cardputer-adv-v0.5-firmware.zip) and open the folder containing `SHA256SUMS` in a terminal. If you're using the project ZIP, open [`bin/cardputer-adv/`](bin/cardputer-adv/) instead. Keep the four images, [manifest](bin/cardputer-adv/manifest.json), and [checksums](bin/cardputer-adv/SHA256SUMS) from the same build together.
 2. Connect the ADV with a USB data cable. If it doesn't enter [download mode](https://docs.m5stack.com/en/core/Cardputer-Adv#download-mode), switch it off, hold **G0** while connecting USB, then release G0 once it powers up.
 3. With [esptool 5](https://docs.espressif.com/projects/esptool/en/latest/esp32s3/esptool/basic-commands.html) installed, replace `PORT` with the ADV's serial port and flash the matching image set.
 
@@ -48,9 +54,10 @@ Use **`;`** to move up and **`.`** to move down. Hold either key to repeat. **En
 
 | Screen | Controls | Backtick |
 | --- | --- | --- |
-| Flip a Coin | **Enter** flips the coin. | Returns to the main menu. |
-| Die picker | Choose d4, d6, d8, d10, d12, d20, or d100. **Enter** rolls it. | Returns to the main menu. |
-| Dice result | **Enter** rolls again. **Space** opens the die picker. | Returns to the die picker. Press again for the main menu. |
+| Flip a Coin | **Enter** flips once. **Space** switches between single flips and best of three, resetting the score. | Returns to the main menu. Reopening starts in single-flip mode. |
+| Best of three | **Enter** flips once. Watch the scores in the top corners. After a win, **Enter** starts a rematch. | Leaves the match and returns to the main menu. |
+| Die picker | Choose d4, d6, d8, d10, d12, d20, or d100. Press **Enter** for one die or **2** for a pair. | Returns to the main menu. |
+| Dice result | **Enter** rerolls the same number and size of dice. **Space** opens the die picker. | Returns to the die picker. Press again for the main menu. |
 | Generate Key | Generation starts immediately. | Cancels generation, clears the partial result, and returns to the menu. |
 | Key display | **Space** changes format. **Comma** and **slash** change pages. **Enter** replaces the result. | Clears the result and returns to the menu. |
 | USB export | Press and release **U** alone, then **Y** alone to confirm. **N** cancels or stops and keeps the result. | Stops the export, clears the result, and returns to the menu. |
@@ -81,7 +88,7 @@ Press and release **U**, then press and release **Y** within ten seconds. The ap
 
 ## How randomness works
 
-**Coin and dice.** A flip takes one bit from `esp_random()`. Dice use rejection sampling so each face has the same number of accepted input values. The roll is decided before the scramble animation. Neither game depends on motion.
+**Coin and dice.** A flip takes one bit from `esp_random()`. Dice use rejection sampling so each face has the same number of accepted input values. A pair uses two independent rolls, then adds them together. Both results are decided before the scramble animation. Neither game depends on motion.
 
 **Key generation.** [Startup](src/main.cpp) checks the board, display, framebuffer, and keyboard. It enables the Bluetooth controller with modem sleep disabled to keep the [ESP32-S3 hardware RNG's radio source](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/system/random.html) active. The app does not scan, advertise, pair, or send keys over Bluetooth.
 
@@ -102,8 +109,8 @@ python -m pip install platformio==6.1.18
 pio run -e cardputer-adv
 python tools/test_host.py
 python -m unittest discover -s test -p 'test_*.py' -v
-python tools/verify_firmware.py
-python tools/verify_firmware.py bin/cardputer-adv
+python tools/verify_firmware.py --slot-size 0xc0000
+python tools/verify_firmware.py --slot-size 0xc0000 bin/cardputer-adv
 ```
 
 [PlatformIO](platformio.ini) uses the StampS3 profile with the ADV display, 8 MB flash, `default_8MB.csv`, and no PSRAM. The [CardGFX renderer](lib/cardgfx/README.md) allocates one 64,800-byte RGB565 framebuffer in internal RAM.
@@ -114,16 +121,19 @@ After changing firmware sources, rebuild with PlatformIO. Run `python tools/veri
 
 The [automated tests](test/README) include six C++ host suites and Python checks for firmware packaging and the extended verifier. To repeat the optional extended checks after building, run `python test/extended/check_host.py`. They covered 1,000 simulated play sessions, 28,027 screen comparisons, 4,096 key generations against an independent reference, and USB interruption and retry. The game tests use deliberately balanced inputs.
 
-On a Cardputer ADV, a temporary test build fed switch events through the ADV keyboard driver and checked the rendered pixels. Tapping **backtick** once returned to the die picker, holding it stayed there, and two taps returned to the main menu. The original **Fn + backtick** shortcut worked too. The test also checked all seven dice, cancelling key generation, paging, the four `+IMU` headers, and leaving the USB prompt without sending a key. It did not measure physical key response, LCD quality, or battery life.
+The v0.5 simulations check all six ways to finish a best-of-three match, rematches, both celebrations, and pairs at every die size up to `100 + 100`. They also exercise the ADV keyboard driver with simulated key presses. These new game modes still need a physical playtest.
+
+On a Cardputer ADV, a temporary **v0.4** test build fed switch events through the ADV keyboard driver and checked the rendered pixels. It confirmed one-key Back, **Fn + backtick**, all seven single dice, cancelling key generation, paging, the four `+IMU` headers, and leaving the USB prompt without sending a key.
 
 ### Try it on the board
 
-- Boot on battery and again over USB. Flip the coin and roll each die. From a roll, tap **backtick** once for the die picker and again for the main menu.
+- Boot on battery and again over USB. Try a single flip, then press **Space** and play a match. Check that a rematch resets the scores before the first flip lands.
+- Highlight d6, press **2**, and check the sum. Reroll with **Enter**. Tap **backtick** for the picker, press **Enter** for one die, then tap **backtick** twice to reach the menu.
 - Generate disposable results at rest and in motion. Look for `+IMU`, switch formats, and verify that the fingerprint stays fixed.
 - Try cancelling, regenerating, and leaving the key screen. Check that USB stays quiet until confirmation.
 - To compare all four exported formats, close other serial monitors and run `python tools/check_device.py --port PORT` with pyserial installed. Use fresh disposable results only. The checker prints aggregate counts and saves no key data.
 
-## What's new in v0.4
+## Changes in v0.4
 
 - Tap the top-left backtick key to go back one screen. Holding it won't skip a level. **Fn + backtick** still works.
 - All seven dice have larger labels, the coin turns smoothly, and the page keys appear beside the page count.

@@ -21,10 +21,10 @@ public:
     bool selectingDie = true;
     uint8_t selectedDie = 0;
     uint16_t lastResult = 0;
+    uint16_t secondResult = 0;  // Zero denotes a single die.
     uint8_t animFrames = 0;
 
     static constexpr uint16_t DICE_SIDES[] = {4, 6, 8, 10, 12, 20, 100};
-    static constexpr uint8_t NUM_DICE = 7;
     static constexpr uint8_t ANIM_TOTAL = 15; // ~500ms at 30 FPS
 
     DiceScene() : Scene("dice") {}
@@ -38,18 +38,15 @@ public:
         diceList.setBounds({0, 12, SCREEN_W, SCREEN_H - 23});
         diceList.setScale(2);
         diceList.setItemHeight(15);  // Seven rows of 14-pixel text, all visible.
-        diceList.addItem("d4");
-        diceList.addItem("d6");
-        diceList.addItem("d8");
-        diceList.addItem("d10");
-        diceList.addItem("d12");
-        diceList.addItem("d20");
-        diceList.addItem("d100");
-        diceList.setOnSelect([this](uint8_t index, const char* text) {
+        for (auto sides : DICE_SIDES) {
+            char label[8];
+            snprintf(label, sizeof(label), "d%u", sides);
+            diceList.addItem(label);
+        }
+        diceList.setOnSelect([this](uint8_t index, const char*) {
             const auto& keys = CardGFX::input();
-            if (keys.isKeyDown(Key::SPACE) || keys.isBackActive()) return;
-            selectedDie = index;
-            rollCurrentDie();
+            if (keys.isKeyDown(Key::SPACE) || keys.isBackActive() || keys.isKeyDown('2')) return;
+            roll(index, false);
         });
         addWidget(&diceList, true);
 
@@ -87,8 +84,14 @@ public:
         }
         if (animFrames > 0) return true;
 
+        if (selectingDie && event.key == '2') {
+            const auto& keys = CardGFX::input();
+            if (!keys.isBackActive() && !keys.isKeyDown(Key::SPACE) && !keys.isKeyDown(Key::ENTER))
+                roll(diceList.selected(), true);
+            return true;
+        }
         if (!selectingDie && hasResult && event.key == Key::ENTER) {
-            rollCurrentDie();
+            roll(selectedDie, secondResult != 0);
             return true;
         }
 
@@ -103,18 +106,17 @@ public:
 
         fb.fillRect(0, 12, SCREEN_W, SCREEN_H - 23, theme.bgPrimary);
 
-        // Pick display number: random scramble during animation, real result after
-        uint16_t displayNum;
+        // The scramble is cosmetic. Both results are fixed before the first frame.
+        uint16_t displayNum = lastResult + secondResult;
         if (animating) {
             displayNum = (esp_random() % sides) + 1;
-        } else {
-            displayNum = lastResult;
+            if (secondResult) displayNum += (esp_random() % sides) + 1;
         }
 
         char resultStr[8];
         snprintf(resultStr, sizeof(resultStr), "%u", displayNum);
 
-        uint8_t scale = (animating || lastResult >= 100) ? 3 : 4;
+        uint8_t scale = (animating || displayNum >= 100) ? 3 : 4;
 
         int16_t tw = fb.textWidth(resultStr, scale);
         int16_t th = 7 * scale; // FONT_CHAR_H * scale
@@ -123,25 +125,37 @@ public:
 
         fb.drawText(tx, ty, resultStr, theme.accent, scale);
 
-        // Die type label below the number
-        char dieLabel[8];
-        snprintf(dieLabel, sizeof(dieLabel), "d%u", sides);
+        char dieLabel[16];
+        if (secondResult && !animating)
+            snprintf(dieLabel, sizeof(dieLabel), "%u + %u", lastResult, secondResult);
+        else
+            snprintf(dieLabel, sizeof(dieLabel), secondResult ? "2d%u" : "d%u", sides);
         int16_t dlw = fb.textWidth(dieLabel, 2);
         int16_t dlx = (SCREEN_W - dlw) / 2;
         fb.drawText(dlx, ty + th + 10, dieLabel, theme.fgSecondary, 2);
+
+        if (animating) return;
+        const char* badge = nullptr;
+        if (secondResult == lastResult) badge = "DOUBLES!";
+        else if (!secondResult && sides == 20 && lastResult == 20) badge = "NAT 20!";
+        if (badge) {
+            fb.drawText((SCREEN_W - fb.textWidth(badge, 2)) / 2, 101, badge, theme.warning, 2);
+        }
     }
 
 private:
-    void rollCurrentDie() {
+    void roll(uint8_t index, bool pair) {
+        selectedDie = index;
         uint16_t sides = DICE_SIDES[selectedDie];
         lastResult = rollUnbiased(sides);
+        secondResult = pair ? rollUnbiased(sides) : 0;
         hasResult = true;
         selectingDie = false;
         animFrames = ANIM_TOTAL;
         diceList.setVisible(false);
 
         char dieLabel[8];
-        snprintf(dieLabel, sizeof(dieLabel), "d%u", sides);
+        snprintf(dieLabel, sizeof(dieLabel), pair ? "2d%u" : "d%u", sides);
         topBar.setRight(dieLabel);
         hintLabel.setText("[ENT] Reroll  [SPC] or [`] Back");
         topBar.markDirty();
@@ -152,9 +166,10 @@ private:
         animFrames = 0;
         selectingDie = true;
         hasResult = false;
+        secondResult = 0;
         diceList.setVisible(true);
         topBar.setRight("");
-        hintLabel.setText("[;] Up  [.] Down  [ENT] Roll  [`] Menu");
+        hintLabel.setText("[; .] Move [ENT] One [2] Pair [`] Menu");
         topBar.markDirty();
         diceList.markDirty();
         hintLabel.markDirty();

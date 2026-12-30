@@ -181,6 +181,50 @@ void testQueueBoundary() {
     menuScene.menuList.setSelected(0);
 }
 
+void testGameShortcuts() {
+    menuScene.menuList.setSelected(1);
+    expectNoSend({enter, -enter, space, -space});
+    assert(scenes().active() == &coinScene && coinScene.bestOfThree);
+    // Holding Enter through the landing must score just one flip, even on a rematch.
+    auto flip = [](unsigned word, int heads, int tails) {
+        hardwareWords = {word};
+        const auto reads = hardwareReads;
+        enqueue({enter});
+        for (int i = 0; i < 2 * CoinScene::ANIM_TOTAL; ++i) loop();
+        expectNoSend({-enter});
+        assert(hardwareReads == reads + 1 && !coinScene.animFrames);
+        assert(coinScene.heads == heads && coinScene.tails == tails);
+    };
+    flip(0, 1, 0);
+    flip(1, 1, 1);
+    flip(0, 2, 1);
+    flip(1, 0, 1);
+    expectNoSend({space, -space});
+    assert(!coinScene.bestOfThree && !coinScene.hasResult);
+    expectNoSend({backtick, -backtick});
+
+    constexpr int two = 11;  // TCA8418 switch for the top-row 2 key.
+    expectNoSend({period, -period, enter, -enter, period, -period});
+    assert(scenes().active() == &diceScene && diceScene.diceList.selected() == 1);
+    hardwareWords = {5, 5};
+    enqueue({two});
+    for (int i = 0; i < 2 * DiceScene::ANIM_TOTAL; ++i) loop();
+    expectNoSend({-two});
+    assert(!diceScene.animFrames && diceScene.lastResult == 6 && diceScene.secondResult == 6);
+    hardwareWords = {0, 4};
+    expectNoSend({enter, -enter});
+    assert(diceScene.animFrames && diceScene.lastResult == 1 && diceScene.secondResult == 5);
+    // Cancel mid-roll. A 2 arriving while Back is down must not roll from the picker.
+    expectNoSend({backtick, two, -two, -backtick});
+    assert(diceScene.selectingDie && diceScene.diceList.selected() == 1);
+    expectNoSend({enter, -enter});
+    assert(diceScene.hasResult && !diceScene.secondResult);
+    expectNoSend({backtick, -backtick, backtick, -backtick});
+    assert(scenes().active() == &menuScene);
+    diceScene.diceList.setSelected(0);
+    menuScene.menuList.setSelected(0);
+}
+
 void testConsent() {
     assert(!fillCount);
     expectNoSend({enter, -enter});
@@ -297,6 +341,7 @@ int main() {
     testOverlappingReturn();
     testQueuedReturn();
     testQueueBoundary();
+    testGameShortcuts();
     testConsent();
     testKeyboardBack();
     CardGFX::shutdown();

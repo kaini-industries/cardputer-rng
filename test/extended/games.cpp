@@ -6,6 +6,7 @@
 #include <array>
 #include <cassert>
 #include <cstdio>
+#include <string>
 using namespace CardGFX;
 static std::array<uint16_t,SCREEN_W*SCREEN_H> panel{};
 namespace CardGFX::HAL {
@@ -73,6 +74,83 @@ static void frame(bool press) {
     if(press) state.hid_keys={0x28};
     CardGFX::tick();
 }
+static void tap(char key) {
+    M5Cardputer.Keyboard.state.word = {key};
+    CardGFX::tick();
+    frame(false);
+}
+static void expectPixels(Canvas& expected, int y) {
+    for (int row = 0; row < expected.height(); ++row)
+        assert(std::equal(expected.row(row), expected.row(row) + SCREEN_W,
+                          panel.begin() + (y + row) * SCREEN_W));
+}
+static void expectLine(int y, const std::string& text, uint16_t color, int scale = 2) {
+    Canvas expected;
+    assert(expected.create(SCREEN_W, scale == 2 ? 14 : 28));
+    expected.fill(theme().bgPrimary);
+    const int width = expected.textWidth(text.c_str(), scale);
+    assert(width <= SCREEN_W);
+    expected.drawText((SCREEN_W - width) / 2, 0, text.c_str(), color, scale);
+    expectPixels(expected, y);
+}
+static void checkMatches(CoinScene& coin) {
+    Canvas header;
+    assert(header.create(SCREEN_W, 11));
+    StatusBar score;
+    score.setBounds({0, 0, SCREEN_W, 11});
+    score.setCenter("BEST OF 3");
+    for (const std::string game : {"HH", "TT", "HTH", "HTT", "THH", "THT"}) {
+        tap(' ');
+        assert(coin.bestOfThree && !coin.hasResult && !coin.heads && !coin.tails);
+        unsigned heads = 0, tails = 0;
+        for (char side : game) {
+            auto reads = hardwareReads;
+            hardwareWords.push_back(side == 'T');
+            frame(true);
+            for (int i = 1; i < CoinScene::ANIM_TOTAL; ++i) {
+                assert(coin.heads == heads && coin.tails == tails);
+                frame(i == 3); // Ignore another Enter before the coin lands.
+            }
+            assert(!coin.animFrames && hardwareReads == reads + 1);
+            if (side == 'H') ++heads;
+            else ++tails;
+            assert(coin.heads == heads && coin.tails == tails);
+            score.setLeft(("HEADS " + std::to_string(heads)).c_str());
+            score.setRight(("TAILS " + std::to_string(tails)).c_str());
+            score.onDraw(header, theme());
+            expectPixels(header, 0);
+            const bool win = heads == 2 || tails == 2;
+            expectLine(89, std::string(side == 'H' ? "HEADS" : "TAILS") + (win ? " WIN!" : ""),
+                       side == 'H' ? theme().accent : theme().success);
+        }
+        hardwareWords.push_back(1);
+        for (int i = 0; i < CoinScene::ANIM_TOTAL; ++i) frame(i == 0);
+        assert(coin.bestOfThree && coin.heads == 0 && coin.tails == 1);
+        tap(' ');
+        assert(!coin.bestOfThree && !coin.hasResult && !coin.heads && !coin.tails);
+    }
+}
+static void checkPairs(DiceScene& die, unsigned sides) {
+    auto check = [&](unsigned a, unsigned b) {
+        assert(die.animFrames && die.lastResult == a && die.secondResult == b);
+        expectLine(101, "", theme().warning);
+        for (int i = 0; i < DiceScene::ANIM_TOTAL; ++i) frame(i == 3);
+        assert(!die.animFrames && die.lastResult == a && die.secondResult == b);
+        expectLine(40, std::to_string(a + b), theme().accent, a + b >= 100 ? 3 : 4);
+        expectLine(a + b >= 100 ? 71 : 78, std::to_string(a) + " + " + std::to_string(b),
+                   theme().fgSecondary);
+        expectLine(101, a == b ? "DOUBLES!" : "", theme().warning);
+    };
+    // Each die must retry independently, including the largest 100 + 100 roll.
+    hardwareWords = {UINT32_MAX, sides - 1, UINT32_MAX, sides - 1};
+    tap('2');
+    check(sides, sides);
+    hardwareWords = {UINT32_MAX, 0, UINT32_MAX, sides - 2};
+    frame(true);
+    check(1, sides - 1); // A total of 20 on 2d20 is not a natural 20.
+    tap('`');
+    assert(die.selectingDie && !die.hasResult);
+}
 static void checkVisuals() {
     CoinScene coin;
     coin.setup();
@@ -97,16 +175,16 @@ static void checkVisuals() {
         assert(!coin.animFrames);
         assert(panel[55*SCREEN_W+134]==(word%2==0 ? theme().accent : theme().success));
     }
+    checkMatches(coin);
     scenes().pop();
     unsigned checked=0;
-    Canvas expected;
-    assert(expected.create(SCREEN_W,28));
     for(unsigned k=0;k<std::size(sizes);++k) {
         DiceScene die;
         die.setup();
         assert(scenes().push(&die));
         die.diceList.setSelected(k);
         frame(false);
+        checkPairs(die, sizes[k]);
         for(unsigned face=1;face<=sizes[k];++face) {
             auto prev=hardwareReads;
             hardwareWords.push_back(UINT32_MAX);
@@ -118,19 +196,19 @@ static void checkVisuals() {
             }
             assert(!die.animFrames && hardwareWords.empty());
             assert(hardwareReads==prev+2+DiceScene::ANIM_TOTAL-1);
-            expected.fill(theme().bgPrimary);
-            auto txt=std::to_string(face);
-            unsigned scale=face==100?3:4;
-            expected.drawText((SCREEN_W-expected.textWidth(txt.c_str(),scale))/2,0,txt.c_str(),theme().accent,scale);
-            for(int y=0;y<28;++y) assert(std::equal(expected.row(y),expected.row(y)+SCREEN_W,panel.begin()+(40+y)*SCREEN_W));
+            assert(!die.secondResult);
+            expectLine(40, std::to_string(face), theme().accent, face == 100 ? 3 : 4);
+            expectLine(101, sizes[k] == 20 && face == 20 ? "NAT 20!" : "", theme().warning);
             checked++;
         }
         scenes().pop();
     }
-    printf("Animations passed: 4 flips, %u die faces including final pixels, each with a repeated Enter during animation. %u scramble reads per completed roll.\n",checked,DiceScene::ANIM_TOTAL-1);
+    printf("Animations passed: 4 flips, 6 match outcomes and rematches, %u single faces, "
+           "7 pair sizes and rerolls, and both celebrations.\n", checked);
 }
 int main(){
     assert(CardGFX::init());
+    input().setBackKey('`');
     checkMapping();
     checkVisuals();
     assert(fillCount==0);

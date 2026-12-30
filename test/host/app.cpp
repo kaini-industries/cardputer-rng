@@ -372,7 +372,7 @@ void testCoin() {
     press('\n');
     frames(10);
     assert(scenes().active() == &coinScene && !coinScene.hasResult);
-    checkHint("[`] Menu  (top-left key)");
+    checkHint("[SPC] Best of 3  [`] Menu");
     assert(hardwareReads == initialReads && panel[55 * SCREEN_W + 134] == theme().warning);
     const auto invitation = panel;
     const auto reads = hardwareReads;
@@ -383,18 +383,28 @@ void testCoin() {
     press('\n'); // Ignore repeat flips during the animation.
     frames(CoinScene::ANIM_TOTAL);
     assert(coinScene.hasResult && coinScene.isHeads && !coinScene.animFrames);
-    checkHint("[ENT] Flip  [`] Menu");
+    checkHint("[ENT] Flip  [SPC] Best of 3  [`] Menu");
     assert(hardwareReads == reads + 1 && panel != invitation);
     press('\n');
     frames(CoinScene::ANIM_TOTAL);
     assert(coinScene.hasResult && !coinScene.isHeads && !coinScene.animFrames);
     assert(hardwareReads == reads + 2 && hardwareWords.empty() && fillCount == fills);
+    press(' ');
+    checkHint("[SPC] Single flip  [`] Menu");
+    hardwareWords = {0, 0};
+    press('\n');
+    frames(CoinScene::ANIM_TOTAL);
+    checkHint("[ENT] Flip  [SPC] Single  [`] Menu");
+    press('\n');
+    frames(CoinScene::ANIM_TOTAL);
+    checkHint("[ENT] Rematch  [SPC] Single  [`] Menu");
+    assert(coinScene.heads == 2 && coinScene.tails == 0);
     cancel();
     frames(10);
     assert(scenes().active() == &menuScene);
     press('\n');
     frames(10);
-    assert(!coinScene.hasResult && panel == invitation && hardwareReads == reads + 2);
+    assert(!coinScene.hasResult && panel == invitation && hardwareReads == reads + 4);
     cancel();
     frames(10);
 }
@@ -405,7 +415,7 @@ void testDiceHints() {
     frames(10);
     assert(scenes().active() == &diceScene);
     const auto picker = panel;
-    checkHint("[;] Up  [.] Down  [ENT] Roll  [`] Menu");
+    checkHint("[; .] Move [ENT] One [2] Pair [`] Menu");
     press('\n');
     frames(DiceScene::ANIM_TOTAL);
     checkHint("[ENT] Reroll  [SPC] or [`] Back");

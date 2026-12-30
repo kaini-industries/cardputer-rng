@@ -4,6 +4,7 @@
 #include <cardgfx.h>
 #include <esp_random.h>
 #include <cmath>
+#include <cstdio>
 
 using namespace CardGFX;
 
@@ -18,6 +19,9 @@ public:
 
     bool hasResult = false;
     bool isHeads = false;
+    bool bestOfThree = false;
+    uint8_t heads = 0;
+    uint8_t tails = 0;
     uint8_t animFrames = 0;
 
     static constexpr uint8_t ANIM_TOTAL = 12; // ~400ms at 30 FPS
@@ -26,7 +30,6 @@ public:
 
     void setup() {
         topBar.setBounds({0, 0, SCREEN_W, 11});
-        topBar.setCenter("COIN FLIP");
         topBar.setDrawSeparator(true);
         addWidget(&topBar);
 
@@ -37,15 +40,19 @@ public:
     }
 
     void onEnter() override {
-        animFrames = 0;
-        hasResult = false;
-        hintLabel.setText("[`] Menu  (top-left key)");
-        topBar.markDirty();
+        resetGame(false);
     }
 
     void onTick(uint32_t dt_ms) override {
         if (animFrames > 0) {
             animFrames--;
+            // Reveal the point only when the coin lands.
+            if (bestOfThree && animFrames == 0) {
+                if (isHeads) ++heads;
+                else ++tails;
+                updateScore();
+                if (matchWon()) hintLabel.setText("[ENT] Rematch  [SPC] Single  [`] Menu");
+            }
             invalidateOverlay();
         }
     }
@@ -59,11 +66,17 @@ public:
         }
         if (animFrames > 0) return true;
 
+        if (event.key == Key::SPACE) {
+            resetGame(!bestOfThree);
+            return true;
+        }
         if (event.key == Key::ENTER) {
+            if (matchWon()) resetGame(true);
             isHeads = (esp_random() & 1U) == 0;
             hasResult = true;
             animFrames = ANIM_TOTAL;
-            hintLabel.setText("[ENT] Flip  [`] Menu");
+            hintLabel.setText(bestOfThree ? "[ENT] Flip  [SPC] Single  [`] Menu"
+                                          : "[ENT] Flip  [SPC] Best of 3  [`] Menu");
             return true;
         }
 
@@ -106,10 +119,33 @@ public:
             fb.drawText(cx - 7, cy - 10, letter, theme.bgPrimary, 3);
 
             const char* resultText = !hasResult ? "ENTER to flip" : (isHeads ? "HEADS" : "TAILS");
+            if (matchWon()) resultText = isHeads ? "HEADS WIN!" : "TAILS WIN!";
             int16_t tw = fb.textWidth(resultText, 2);
             int16_t tx = (SCREEN_W - tw) / 2;
             fb.drawText(tx, cy + r + 6, resultText, coinColor, 2);
         }
+    }
+
+private:
+    bool matchWon() const { return heads == 2 || tails == 2; }
+
+    void updateScore() {
+        char text[12];
+        snprintf(text, sizeof(text), "HEADS %u", heads);
+        topBar.setLeft(bestOfThree ? text : "");
+        snprintf(text, sizeof(text), "TAILS %u", tails);
+        topBar.setRight(bestOfThree ? text : "");
+    }
+
+    void resetGame(bool match) {
+        bestOfThree = match;
+        heads = tails = 0;
+        animFrames = 0;
+        hasResult = false;
+        topBar.setCenter(match ? "BEST OF 3" : "COIN FLIP");
+        updateScore();
+        hintLabel.setText(match ? "[SPC] Single flip  [`] Menu" : "[SPC] Best of 3  [`] Menu");
+        invalidateOverlay();
     }
 };
 
