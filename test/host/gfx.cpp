@@ -126,11 +126,15 @@ static void listScrolling() {
         }
     };
 
-    // Six large rows fit. The seventh item (d100) must scroll into view.
+    // The ADV picker fits all seven enlarged labels without scrolling.
     for (int i = 0; i < 6; ++i) {
         assert(list.onInput({EventType::KeyDown, '.'}));
     }
     assert(list.selected() == 6);
+    expectRow(Themes::Dark, 6, 15);
+    // With automatic row heights only six large rows fit. Scroll to d100.
+    list.setScale(0);
+    list.setItemHeight(0);
     expectRow(large, 5, 18);
     // Resizing the font should restore the full list without another key.
     expectRow(Themes::Dark, 6, 11);

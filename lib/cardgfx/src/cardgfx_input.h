@@ -134,8 +134,11 @@ public:
     /** Is a key currently held down? */
     bool isKeyDown(uint8_t key) const;
 
-    /** Ignore selections while Back is held or from events already queued at G0. */
-    bool isBackActive() const { return isKeyDown(Key::ESCAPE) || m_queuedAtG0; }
+    /** Optionally treat one app-specific shortcut as Escape. Disabled by default. */
+    void setBackKey(uint8_t key) { m_backKey = key; }
+
+    /** Wait for both Back keys to come up and for any pre-G0 events to drain. */
+    bool isBackActive() const { return isKeyDown(Key::ESCAPE) || m_backFnHeld || m_queuedAtG0; }
 
     /** Include modifiers and G0 when checking for a clean press or release. */
     bool allKeysUp() const { return m_heldCount == 0; }
@@ -192,10 +195,12 @@ private:
     static constexpr uint16_t KEY_COUNT = 256;  // Full byte range
     uint8_t m_keyCurrent[KEY_COUNT / 8] = {};  // Bitfield: currently held
     uint8_t m_keyPrevious[KEY_COUNT / 8] = {}; // Bitfield: previous frame
-    // Printable keyboard usages end at 0x38 (slash). Map at press time only.
+    // Printable keyboard usages end at 0x38 (slash). Back can override a held backtick.
     uint8_t m_keyByHid[0x39] = {};
     uint8_t m_heldCount = 0;
     bool m_wasAllUp = true;
+    uint8_t m_backKey = Key::NONE;
+    bool m_backFnHeld = false;
     uint8_t m_pendingAtG0 = 0;
     bool m_queuedAtG0 = false;
 

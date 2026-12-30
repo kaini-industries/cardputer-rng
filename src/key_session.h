@@ -7,7 +7,7 @@
 #include <esp_random.h>
 #include <cstring>
 
-// Generate one block per frame so G0 can cancel before the last block.
+// Generate one block per frame so Back can cancel before the last block.
 // Never expose a partial result or continue if the RF source is unavailable.
 class KeySession {
 public:

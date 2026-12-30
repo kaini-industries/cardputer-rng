@@ -3,6 +3,7 @@
 
 #include <cardgfx.h>
 #include <esp_random.h>
+#include <cmath>
 
 using namespace CardGFX;
 
@@ -38,7 +39,7 @@ public:
     void onEnter() override {
         animFrames = 0;
         hasResult = false;
-        hintLabel.setText("[G0] Menu");
+        hintLabel.setText("[`] Menu  (top-left key)");
         topBar.markDirty();
     }
 
@@ -62,7 +63,7 @@ public:
             isHeads = (esp_random() & 1U) == 0;
             hasResult = true;
             animFrames = ANIM_TOTAL;
-            hintLabel.setText("[ENT] Flip  [G0] Menu");
+            hintLabel.setText("[ENT] Flip  [`] Menu");
             return true;
         }
 
@@ -78,21 +79,18 @@ public:
         int16_t cy = 55;
         int16_t r = 28;
 
-        // During animation: alternate H/T each frame, squish coin horizontally
         if (animating) {
-            bool showHeads = (animFrames % 2 == 0);
-            // Squish: width goes full → thin → full (triangle wave)
-            // animFrames counts down from 12 to 1
-            // halfPoint = 6, distance from center gives squish amount
-            int16_t halfPoint = ANIM_TOTAL / 2;
-            int16_t dist = (animFrames > halfPoint)
-                           ? (ANIM_TOTAL - animFrames) : animFrames;
-            // dist ranges 0..6, map to half-width: 3..28
-            int16_t halfW = 3 + (dist * 25) / halfPoint;
-            // Draw squished coin as a filled rounded rect
-            fb.fillRoundRect(cx - halfW, cy - r, halfW * 2, r * 2, halfW < r ? halfW : r,
-                             showHeads ? theme.accent : theme.success);
-            // Only draw letter when wide enough to read
+            // One turn in 12 frames. Change faces only as the rim passes
+            // edge-on, then open smoothly onto the preselected result.
+            static constexpr uint8_t radii[] = {28, 24, 14, 3, 14, 24};
+            const int halfW = radii[animFrames % 6];
+            const bool showHeads = (animFrames > 3 && animFrames < 9) ? !isHeads : isHeads;
+            const uint16_t color = halfW == 3 ? theme.warning
+                                              : (showHeads ? theme.accent : theme.success);
+            for (int y = -r; y <= r; ++y) {
+                const int dx = int(halfW * std::sqrt(float(r * r - y * y)) / r + 0.5f);
+                fb.drawHLine(cx - dx, cy + y, 2 * dx + 1, color);
+            }
             if (halfW > 12) {
                 const char* letter = showHeads ? "H" : "T";
                 fb.drawText(cx - 7, cy - 10, letter, theme.bgPrimary, 3);

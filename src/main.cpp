@@ -48,6 +48,7 @@ void setup() {
     // scanning, advertising, pairing or connection is needed.
     if (!btStart() || !btStarted()) return stopWithError("RNG radio unavailable");
 
+    CardGFX::input().setBackKey('`');  // The top-left key, with or without Fn.
     rngScene.setup();
     coinScene.setup();
     diceScene.setup();

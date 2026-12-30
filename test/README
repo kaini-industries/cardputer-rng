@@ -27,17 +27,20 @@ Set CXX to choose a different compatible compiler. No board is required.
   app.cpp        Runs the real application with simulated hardware. Checks
                  startup, immediate generation, the +IMU label, cancellation
                  before the final block, regeneration, controller failure,
-                 the idle coin, coin outcomes, screen clearing, USB confirmation,
-                 slow transfers and cancellation with N or G0.
+                 the idle coin, coin outcomes, keyboard hints, picker restoration,
+                 screen clearing, USB confirmation, slow transfers and cancellation.
   keyboard.cpp   Runs the pinned ADV keyboard reader with a simulated TCA8418.
                  One driver error is expected during the missing-device test.
-                 Checks startup, modifiers, overlapping Back and Enter presses,
+                 Checks startup, modifiers, one-key Back, both orders of Fn and backtick,
+                 two taps with Fn held, overlapping Back and Enter presses,
                  G0 with a full queue, a failed event count read, an immediate
-                 fresh selection after G0 and USB confirmation.
+                 fresh selection after G0, USB confirmation and keyboard cancellation
+                 during a transfer.
 
 test_firmware.py checks that packaging rejects incomplete releases, damaged
-or incompatible images, and stale builds. The verifier checks both ESP32-S3
-images, the complete partition table and the source digest embedded at build
+or incompatible images, stale builds and oversized Launcher apps when a slot
+size is supplied. The verifier checks both ESP32-S3 images, the complete
+partition table and the source digest embedded at build
 time. A positional directory also requires the OTA initializer, manifest and
 SHA256SUMS. Use --raw-build DIR only for unpackaged builds. Build timestamps
 and paths can change binary hashes between builds.

@@ -92,10 +92,14 @@ void InputManager::poll() {
             default: {
                 if (hid < 0x04 || hid >= sizeof(held) || character == state.word.end()) break;
                 uint8_t key = *character++;
-                if (m_keyByHid[hid]) {
+                // The ADV reports one switch per frame. Recognize Back even
+                // when the backtick arrived first, then latch it until release.
+                if (state.fn && (key == '`' || key == '~')) {
+                    key = Key::ESCAPE;
+                } else if (m_keyByHid[hid]) {
                     key = m_keyByHid[hid];
                 } else if (state.fn) {
-                    key = (key == '`' || key == '~') ? Key::ESCAPE : navigationKey(key);
+                    key = navigationKey(key);
                 }
                 held[hid] = key;
                 if (key) setKeyState(key, true);
@@ -104,10 +108,17 @@ void InputManager::poll() {
         }
     }
     memcpy(m_keyByHid, held, sizeof(held));
+    // Ignore Enter between the two releases. A second backtick tap while
+    // holding Fn can still take the user back another level.
+    m_backFnHeld = state.fn && (m_backFnHeld || isKeyDown(Key::ESCAPE));
+    if (m_backKey != Key::NONE && isKeyDown(m_backKey)) {
+        setKeyState(m_backKey, false);
+        setKeyState(Key::ESCAPE, true);
+    }
     if (g0) setKeyState(Key::ESCAPE, true);
 
     const uint32_t now = millis();
-    // Both Escape sources share one bit. Prioritize cancellation over other
+    // All Escape sources share one bit. Prioritize cancellation over other
     // keys pressed in this frame, including Enter and export confirmation.
     if (isKeyPressed(Key::ESCAPE)) {
         pushEvent({EventType::KeyDown, Key::ESCAPE, 0, modifiers});

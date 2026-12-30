@@ -70,7 +70,7 @@ public:
             usbNotice(port.blocked() ? "USB stopped. Restart to retry" : "USB stopped");
             return true;
         }
-        // Evaluate the full keyboard state in onTick, after G0 has priority.
+        // Evaluate the full keyboard state in onTick, after handling Back.
         if (usb != Usb::Idle && usb != Usb::Notice) return true;
         if (event.isDown() && key == Key::ENTER) {
             start();
@@ -147,13 +147,13 @@ private:
         topBar.setRight("");
         if (session.status() == State::Unavailable) return showUnavailable();
         topBar.setCenter("GENERATING KEY");
-        hint.setText("[G0]Cancel");
+        hint.setText("[`] Cancel");
         invalidate();
     }
 
     void showUnavailable() {
         topBar.setCenter("RNG UNAVAILABLE");
-        hint.setText("[ENT]Retry  [G0]Menu");
+        hint.setText("[ENT] Retry  [`] Menu");
         invalidate();
     }
 
@@ -168,13 +168,15 @@ private:
     void showPage() {
         cancelUsb();
         const auto current = view();
-        char pages[12];
-        snprintf(pages, sizeof(pages), "%u/%u", unsigned(page + 1), unsigned(current.pages()));
+        const auto total = current.pages();
+        char pages[16];
+        snprintf(pages, sizeof(pages), "%s%u/%u", total > 1 ? "[,/] " : "",
+                 unsigned(page + 1), unsigned(total));
         char label[20];
         snprintf(label, sizeof(label), "%s%s", current.name(), session.usedImu() ? " +IMU" : "");
         topBar.setCenter(label);
         topBar.setRight(pages);
-        hint.setText("[,/]Page [SPC]View [U]USB [ENT]New G0");
+        hint.setText("[SPC] View [U] USB [ENT] New [`] Menu");
         invalidate();
     }
 
@@ -230,7 +232,7 @@ private:
             hint.setText("Send FULL key to USB? [Y]Yes [N]No");
         } else if (usb == Usb::ReleaseY) {
             usb = Usb::Sending;
-            hint.setText("Sending USB...  [N]Stop  [G0]Menu");
+            hint.setText("Sending USB...  [N] Stop  [`] Menu");
             sendUsb();
         }
     }

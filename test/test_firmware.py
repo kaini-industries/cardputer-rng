@@ -168,6 +168,36 @@ class FirmwareTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exceeds"):
             fw.verify(self.build)
 
+    def test_slot_limit_counts_the_entire_file_before_packaging(self):
+        size = (self.build / "firmware.bin").stat().st_size
+        with self.assertRaisesRegex(ValueError, "exceeds.*Launcher slot"):
+            fw.verify(self.build, self.out, self.ota, slot_size=size - 1)
+        self.assertFalse(self.out.exists())
+        fw.verify(self.build, self.out, self.ota, slot_size=size)
+        self.assertEqual(fw.verify(self.out), (size, 0x330000))
+        with self.assertRaisesRegex(ValueError, "exceeds.*Launcher slot"):
+            fw.verify(self.out, slot_size=size - 1)
+
+    def test_slot_size_cli(self):
+        fw.verify(self.build, self.out, self.ota)
+        size = (self.out / "firmware.bin").stat().st_size
+        for value in ("0xc0000", "786432"):
+            args = ["verify_firmware.py", "--slot-size", value, str(self.out)]
+            output = io.StringIO()
+            with self.subTest(value=value), patch.object(sys, "argv", args), redirect_stdout(output):
+                fw.main()
+                self.assertIn(f"{0xc0000 - size} bytes free", output.getvalue())
+
+    def test_invalid_slot_size_cli(self):
+        for value in ("0", "-1", "0x800001", "768KB"):
+            args = ["verify_firmware.py", "--slot-size", value, "--raw-build", str(self.build)]
+            error = io.StringIO()
+            with self.subTest(value=value), patch.object(sys, "argv", args), redirect_stderr(error):
+                with self.assertRaises(SystemExit) as result:
+                    fw.main()
+                self.assertEqual(result.exception.code, 2)
+                self.assertIn("--slot-size", error.getvalue().splitlines()[-1])
+
     def test_wrong_ota_initializer(self):
         self.ota.write_bytes(bytes(8192))
         with self.assertRaisesRegex(ValueError, "boot_app0"):

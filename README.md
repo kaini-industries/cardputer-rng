@@ -4,7 +4,7 @@
 
 Flip a coin, roll a d100, or explore a 256-byte random key on a stock [M5Stack Cardputer ADV](https://docs.m5stack.com/en/core/Cardputer-Adv). The app runs on battery using the ESP32-S3 hardware random number generator and the built-in BMI270 motion sensor. No wiring, network connection, or shaking required.
 
-[Download the project with firmware](https://github.com/kaini-industries/cardputer-rng/archive/refs/heads/main.zip) · [Install](#install) · [Controls](#controls) · [Build and test](#build-and-test)
+[Download v0.4](https://github.com/kaini-industries/cardputer-rng/releases/tag/v0.4) · [Project ZIP](https://github.com/kaini-industries/cardputer-rng/archive/refs/heads/main.zip) · [Install](#install) · [Controls](#controls) · [Build and test](#build-and-test)
 
 ![Cardputer ADV main menu, gold mystery coin, and seven dice choices](docs/images/adv-games.png)
 
@@ -17,7 +17,15 @@ Flip a coin, roll a d100, or explore a 256-byte random key on a stock [M5Stack C
 
 This build targets the **Cardputer ADV only**. Back up anything you want to keep on the board before changing firmware. The old CoreS3 build used a different partition layout.
 
-1. Download and extract the project ZIP. Open [`bin/cardputer-adv/`](bin/cardputer-adv/) in a terminal. Keep the four images, [manifest](bin/cardputer-adv/manifest.json), and [checksums](bin/cardputer-adv/SHA256SUMS) together.
+### Keep bmorcelli Launcher
+
+Copy [`Cardputer-RNG-ADV-v0.4.bin`](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.4/Cardputer-RNG-ADV-v0.4.bin) to the SD card and install it from [Launcher](https://github.com/bmorcelli/Launcher). This is the same app as [`firmware.bin`](bin/cardputer-adv/firmware.bin) in the project. Leave **Boot to Launcher** enabled. The standalone flash and PlatformIO upload instructions below replace Launcher.
+
+Slot sizes depend on your installed apps. To check a 768 KiB slot, run `python3 tools/verify_firmware.py --slot-size 0xc0000 bin/cardputer-adv` from the project root. Substitute your slot size in bytes if it differs.
+
+### Standalone installation
+
+1. Extract [`cardputer-adv-v0.4-firmware.zip`](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.4/cardputer-adv-v0.4-firmware.zip) and open the folder containing `SHA256SUMS` in a terminal. If you're using the project ZIP, open [`bin/cardputer-adv/`](bin/cardputer-adv/) instead. Keep the four images, [manifest](bin/cardputer-adv/manifest.json), and [checksums](bin/cardputer-adv/SHA256SUMS) together.
 2. Connect the ADV with a USB data cable. If it doesn't enter [download mode](https://docs.m5stack.com/en/core/Cardputer-Adv#download-mode), switch it off, hold **G0** while connecting USB, then release G0 once it powers up.
 3. With [esptool 5](https://docs.espressif.com/projects/esptool/en/latest/esp32s3/esptool/basic-commands.html) installed, replace `PORT` with the ADV's serial port and flash the matching image set.
 
@@ -32,17 +40,20 @@ Prefer PlatformIO? Follow [Build and test](#build-and-test), then run `pio run -
 
 ## Controls
 
-Use **`;`** to move up and **`.`** to move down. Hold either key to repeat. **Enter** selects an item. **G0** or **Fn + backtick** goes back.
+**Tap <kbd>&#96;</kbd> (backtick) to go back.** It's the top-left key, just left of <kbd>1</kbd>. Each tap goes back one screen. From a dice result, tap once for the die picker and again for the main menu. Holding the key won't skip a screen.
 
-| Screen | What to do |
-| --- | --- |
-| Flip a Coin | Press **Enter** to flip the gold question-mark coin. Press again for another flip. |
-| Roll Dice | Select d4, d6, d8, d10, d12, d20, or d100. **Enter** rolls again. **Space** or **G0** returns to the die picker. |
-| Generate Key | Generation starts immediately. **G0** cancels and clears the partial result. |
-| Key display | **Space** changes format. **Comma** and **slash** change pages. **Enter** replaces the result. **G0** clears it and returns to the menu. |
-| USB export | Press and release **U** alone, then **Y** alone to confirm. **N** cancels or stops. **G0** stops and exits. |
+No modifier is needed in this build. If you're still running the original v0.3 release, hold **Fn** while tapping backtick. That shortcut still works here too.
 
-The menu and die picker ignore Enter presses already queued when you press G0. Release G0 before making a new selection.
+Use **`;`** to move up and **`.`** to move down. Hold either key to repeat. **Enter** selects an item.
+
+| Screen | Controls | Backtick |
+| --- | --- | --- |
+| Flip a Coin | **Enter** flips the coin. | Returns to the main menu. |
+| Die picker | Choose d4, d6, d8, d10, d12, d20, or d100. **Enter** rolls it. | Returns to the main menu. |
+| Dice result | **Enter** rolls again. **Space** opens the die picker. | Returns to the die picker. Press again for the main menu. |
+| Generate Key | Generation starts immediately. | Cancels generation, clears the partial result, and returns to the menu. |
+| Key display | **Space** changes format. **Comma** and **slash** change pages. **Enter** replaces the result. | Clears the result and returns to the menu. |
+| USB export | Press and release **U** alone, then **Y** alone to confirm. **N** cancels or stops and keeps the result. | Stops the export, clears the result, and returns to the menu. |
 
 ## Reading a result
 
@@ -63,7 +74,7 @@ The result stays on the ADV by default. Open a trusted USB serial monitor at 115
 
 Press and release **U**, then press and release **Y** within ten seconds. The app sends the **entire key in all four formats** regardless of the displayed page. The text uses LF line endings, continuous binary digits, and 32 bytes per line of compact hex.
 
-- Press **N** to stop and keep the result on screen or **G0** to leave. Stopping cannot recall bytes already sent. Monitor logs and copies on the computer can persist.
+- Press **N** to stop and keep the result on screen or tap **backtick** to clear it and return to the menu. Stopping cannot recall bytes already sent. Monitor logs and copies on the computer can persist.
 - A reset, disconnect, suspend, USB setup request, or expired prompt cancels confirmation. Retry with a fresh U and Y. A retry after a partial row starts on a new line.
 - During transfer, the app checks input between batches. It checks for a stalled packet after 250 ms and limits the full transfer to ten seconds. A successful local write cannot confirm receipt.
 - If a packet remains stuck, the app detaches USB and disables export until restart. The controller may retain that packet in RAM. Restarting clears it and the current result.
@@ -101,18 +112,24 @@ After changing firmware sources, rebuild with PlatformIO. Run `python tools/veri
 
 ### What has been checked
 
-All six [C++ host suites](test/README) and ten Python packaging tests passed. To repeat the optional extended checks after building, run `python test/extended/check_host.py`. They covered 1,000 simulated play sessions, 28,027 screen comparisons, 4,096 key generations against an independent reference, and USB interruption and retry. The game tests use deliberately balanced inputs.
+All six [C++ host suites](test/README) and 13 Python packaging tests passed. To repeat the optional extended checks after building, run `python test/extended/check_host.py`. They covered 1,000 simulated play sessions, 28,027 screen comparisons, 4,096 key generations against an independent reference, and USB interruption and retry. The game tests use deliberately balanced inputs.
 
-These checks use simulated devices. Physical button response, USB timing, battery life, and sensor operation still need a real ADV.
+On a Cardputer ADV, a temporary test build fed switch events through the ADV keyboard driver and checked the rendered pixels. Tapping **backtick** once returned to the die picker, holding it stayed there, and two taps returned to the main menu. The original **Fn + backtick** shortcut worked too. The test also checked all seven dice, cancelling key generation, paging, the four `+IMU` headers, and leaving the USB prompt without sending a key. It did not measure physical key response, LCD quality, or battery life.
 
 ### Try it on the board
 
-- Boot on battery and again over USB. Flip the coin, roll each die, and try a quick G0 while navigating.
+- Boot on battery and again over USB. Flip the coin and roll each die. From a roll, tap **backtick** once for the die picker and again for the main menu.
 - Generate disposable results at rest and in motion. Look for `+IMU`, switch formats, and verify that the fingerprint stays fixed.
 - Try cancelling, regenerating, and leaving the key screen. Check that USB stays quiet until confirmation.
 - To compare all four exported formats, close other serial monitors and run `python tools/check_device.py --port PORT` with pyserial installed. Use fresh disposable results only. The checker prints aggregate counts and saves no key data.
 
-## Changes since v0.2
+## What's new in v0.4
+
+- Tap the top-left backtick key to go back one screen. Holding it won't skip a level. **Fn + backtick** still works.
+- All seven dice have larger labels, the coin turns smoothly, and the page keys appear beside the page count.
+- The firmware verifier can check your Launcher slot size. GitHub Actions checks both the packaged app and the new build against a 768 KiB slot.
+
+## Changes in v0.3
 
 - Switched to the stock ADV and its built-in IMU. Removed the external noise circuit, CoreS3 image, and unused BLE printer code.
 - Added a larger menu, navigation hints, a gold coin prompt, and grouped binary bytes.

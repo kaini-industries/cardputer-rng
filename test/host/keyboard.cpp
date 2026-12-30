@@ -221,6 +221,73 @@ void testConsent() {
     M5Cardputer.BtnA.pressed = true;
     loop();
     assert(Serial.sent.empty() && scenes().active() == &menuScene);
+    M5Cardputer.BtnA.pressed = false;
+    loop();
+}
+
+void testKeyboardBack() {
+    menuScene.menuList.setSelected(1);
+    expectNoSend({enter, -enter, enter, -enter});
+    assert(scenes().active() == &coinScene && coinScene.animFrames);
+    expectNoSend({backtick, enter, -enter, -backtick});
+    assert(scenes().active() == &menuScene);
+
+    menuScene.menuList.setSelected(2);
+    expectNoSend({enter, -enter, enter, -enter});
+    assert(diceScene.hasResult);
+    expectNoSend({backtick, -backtick});
+    assert(scenes().active() == &diceScene && diceScene.selectingDie);
+    expectNoSend({backtick, -backtick});
+    assert(scenes().active() == &menuScene);
+
+    // The TCA8418 can report the same two-key gesture in either order.
+    for (int first : {fn, backtick}) {
+        for (int released : {fn, backtick}) {
+            const int second = first == fn ? backtick : fn;
+            const int last = released == fn ? backtick : fn;
+            expectNoSend({enter, -enter, enter, -enter});
+            assert(diceScene.hasResult);
+            expectNoSend({first, second, -released, enter, -enter, -last});
+            assert(scenes().active() == &diceScene && diceScene.selectingDie);
+            expectNoSend({first, second, -released, enter, -enter, -last});
+            assert(scenes().active() == &menuScene);
+        }
+    }
+
+    // Holding Fn for two separate taps should still go back two levels.
+    expectNoSend({enter, -enter, enter, -enter});
+    expectNoSend({fn, backtick, -backtick, backtick, -backtick, -fn});
+    assert(scenes().active() == &menuScene);
+
+    menuScene.menuList.setSelected(0);
+    expectNoSend({enter, -enter});
+    const auto partial = fillCount;
+    expectNoSend({backtick, -backtick});
+    assert(scenes().active() == &menuScene && fillCount == partial);
+
+    for (bool prompt : {false, true}) {
+        expectNoSend({enter, -enter});
+        for (int i = 0; i < 7; ++i) loop();
+        assert(scenes().active() == &rngScene);
+        if (prompt) expectNoSend({u, -u});
+        expectNoSend({backtick, -backtick});
+        assert(scenes().active() == &menuScene);
+    }
+
+    // Stop an active transfer on the frame when backtick arrives.
+    // Bytes that already reached the host cannot be recalled.
+    expectNoSend({enter, -enter});
+    for (int i = 0; i < 7; ++i) loop();
+    expectNoSend({u, -u});
+    enqueue({y, -y, backtick, -backtick});
+    loop();  // Hold Y.
+    loop();  // Release Y to start the export.
+    const auto partialBytes = Serial.sent.size();
+    assert(partialBytes && Serial.sent.find("--- KEY (raw hex) ---") == std::string::npos);
+    loop();
+    assert(scenes().active() == &menuScene);
+    for (int i = 0; i < 20; ++i) loop();
+    assert(Serial.sent.size() == partialBytes && input().allKeysUp());
 }
 }
 
@@ -231,6 +298,7 @@ int main() {
     testQueuedReturn();
     testQueueBoundary();
     testConsent();
+    testKeyboardBack();
     CardGFX::shutdown();
     std::puts("ADV keyboard checks passed");
 }

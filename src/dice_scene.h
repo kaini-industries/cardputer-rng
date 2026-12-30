@@ -36,6 +36,8 @@ public:
         addWidget(&topBar);
 
         diceList.setBounds({0, 12, SCREEN_W, SCREEN_H - 23});
+        diceList.setScale(2);
+        diceList.setItemHeight(15);  // Seven rows of 14-pixel text, all visible.
         diceList.addItem("d4");
         diceList.addItem("d6");
         diceList.addItem("d8");
@@ -141,7 +143,7 @@ private:
         char dieLabel[8];
         snprintf(dieLabel, sizeof(dieLabel), "d%u", sides);
         topBar.setRight(dieLabel);
-        hintLabel.setText("[ENT] Roll  [SPC] Change  [G0] Back");
+        hintLabel.setText("[ENT] Reroll  [SPC] or [`] Back");
         topBar.markDirty();
         hintLabel.markDirty();
     }
@@ -152,7 +154,7 @@ private:
         hasResult = false;
         diceList.setVisible(true);
         topBar.setRight("");
-        hintLabel.setText("[;] Up  [.] Down  [ENT] Roll  [G0] Menu");
+        hintLabel.setText("[;] Up  [.] Down  [ENT] Roll  [`] Menu");
         topBar.markDirty();
         diceList.markDirty();
         hintLabel.markDirty();

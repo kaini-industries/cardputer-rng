@@ -43,8 +43,10 @@ jobs:
       - run: python -m pip install platformio==6.1.18
       - run: pio run -e cardputer-adv
       - run: python tools/verify_firmware.py --package release
-      - run: python tools/verify_firmware.py release
-      - run: python tools/verify_firmware.py bin/cardputer-adv
+      - name: Check both images fit a 768 KiB Launcher slot
+        run: |
+          python tools/verify_firmware.py --slot-size 0xc0000 release
+          python tools/verify_firmware.py --slot-size 0xc0000 bin/cardputer-adv
       - run: cp LICENSE THIRD_PARTY.md release/
       - run: printf '%s\n' "$GITHUB_SHA" > release/REVISION
       - uses: actions/upload-artifact@v4

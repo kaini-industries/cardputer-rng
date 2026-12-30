@@ -55,17 +55,30 @@ void boot() {
     assert(M5.Imu.updates == 1 && !M5.Imu.reads);
 }
 
-void checkTitle(const char* title) {
+void checkTitle(const char* title, const char* pages) {
     Canvas expected;
     assert(expected.create(SCREEN_W, 11));
     StatusBar header;
     header.setBounds({0, 0, SCREEN_W, 11});
     header.setCenter(title);
+    header.setRight(pages);
     header.onDraw(expected, theme());
-    // Ignore the fingerprint and page numbers on either side.
+    // Only the fingerprint on the left varies with the generated data.
     for (int row = 0; row < 11; ++row)
-        assert(std::equal(expected.row(row) + 60, expected.row(row) + 180,
+        assert(std::equal(expected.row(row) + 60, expected.row(row) + SCREEN_W,
                           panel.begin() + row * SCREEN_W + 60));
+}
+
+void checkHint(const char* text) {
+    Canvas expected;
+    assert(expected.create(SCREEN_W, 11));
+    const int width = expected.textWidth(text);
+    assert(width <= SCREEN_W);
+    expected.fill(theme().bgPrimary);
+    expected.drawText((SCREEN_W - width) / 2, 2, text, theme().fgPrimary);
+    for (int row = 0; row < 11; ++row)
+        assert(std::equal(expected.row(row), expected.row(row) + SCREEN_W,
+                          panel.begin() + (SCREEN_H - 11 + row) * SCREEN_W));
 }
 
 void generateFromMenu() {
@@ -192,6 +205,7 @@ void testInterface() {
     const auto menu = panel;
     press('\n');
     assert(scenes().active() == &rngScene && fillCount == 1);
+    checkHint("[`] Cancel");
     frames(6);
     assert(fillCount == 7);
     cancel(); // A back event on tick eight must prevent the final fill.
@@ -199,9 +213,11 @@ void testInterface() {
     assert(scenes().active() == &menuScene && panel == menu && Serial.sent.empty());
 
     generateFromMenu();
-    checkTitle("OTP");
+    checkTitle("OTP", "[,/] 1/2");
+    checkHint("[SPC] View [U] USB [ENT] New [`] Menu");
     const auto firstPage = panel;
     press('/');
+    checkTitle("OTP", "[,/] 2/2");
     assert(panel != firstPage);
     press(',');
     assert(panel == firstPage);
@@ -210,6 +226,7 @@ void testInterface() {
         assert((panel == firstPage) == (i == 3));
     }
     testUsbConsent();
+    checkHint("Sending USB...  [N] Stop  [`] Menu");
     assert(Serial.sent.starts_with("--- KEY (OTP) ---\n") && Serial.flushes <= 8);
     assert(Serial.sent.find("--- KEY (raw hex) ---") == std::string::npos);
     frames(20);
@@ -291,9 +308,9 @@ void testInterface() {
     M5.Imu.mask = 0;
     assert(fillCount == previous + 8 && fillBytes == next + KeySession::SIZE);
     assert(panel != firstPage && Serial.sent.empty());
-    checkTitle("OTP +IMU");
+    checkTitle("OTP +IMU", "[,/] 1/2");
     press(' ');
-    checkTitle("DIGITS +IMU");
+    checkTitle("DIGITS +IMU", "1/1");
     press('u');
     press('y');
     frames(20);
@@ -332,7 +349,7 @@ void testInterface() {
     loop(); // Include a fresh menu sample even if later updates are empty.
     M5.Imu.mask = 0;
     generateFromMenu();
-    checkTitle("OTP +IMU");
+    checkTitle("OTP +IMU", "[,/] 1/2");
     press('u');
     cdc.onPoll = [] { if (!Serial.sent.empty()) cdc.busy = true; };
     press('y');
@@ -342,7 +359,7 @@ void testInterface() {
     Serial.sent.clear();
     cancel();
     generateFromMenu();
-    checkTitle("OTP");
+    checkTitle("OTP", "[,/] 1/2");
     press('u');
     press('y');
     assert(Serial.sent.empty());
@@ -355,6 +372,7 @@ void testCoin() {
     press('\n');
     frames(10);
     assert(scenes().active() == &coinScene && !coinScene.hasResult);
+    checkHint("[`] Menu  (top-left key)");
     assert(hardwareReads == initialReads && panel[55 * SCREEN_W + 134] == theme().warning);
     const auto invitation = panel;
     const auto reads = hardwareReads;
@@ -365,6 +383,7 @@ void testCoin() {
     press('\n'); // Ignore repeat flips during the animation.
     frames(CoinScene::ANIM_TOTAL);
     assert(coinScene.hasResult && coinScene.isHeads && !coinScene.animFrames);
+    checkHint("[ENT] Flip  [`] Menu");
     assert(hardwareReads == reads + 1 && panel != invitation);
     press('\n');
     frames(CoinScene::ANIM_TOTAL);
@@ -378,6 +397,30 @@ void testCoin() {
     assert(!coinScene.hasResult && panel == invitation && hardwareReads == reads + 2);
     cancel();
     frames(10);
+}
+
+void testDiceHints() {
+    menuScene.menuList.setSelected(2);
+    press('\n');
+    frames(10);
+    assert(scenes().active() == &diceScene);
+    const auto picker = panel;
+    checkHint("[;] Up  [.] Down  [ENT] Roll  [`] Menu");
+    press('\n');
+    frames(DiceScene::ANIM_TOTAL);
+    checkHint("[ENT] Reroll  [SPC] or [`] Back");
+
+    auto& keys = M5Cardputer.Keyboard.state;
+    for (int tap = 0; tap < 2; ++tap) {
+        keys.word = {'`'};
+        frames(20);  // Holding the key past repeat delay must not skip a level.
+        keys.word.clear();
+        loop();
+        if (!tap) assert(panel == picker);
+    }
+    keys = {};
+    frames(10);
+    assert(scenes().active() == &menuScene);
 }
 
 void testRadioLoss() {
@@ -412,6 +455,7 @@ int main() {
     boot();
     testInterface();
     testCoin();
+    testDiceHints();
     testRadioLoss();
     std::puts("Firmware integration checks passed");
 }

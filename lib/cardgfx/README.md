@@ -96,7 +96,7 @@ On the ADV, startup checks the TCA8418 matrix and key interrupt configuration. I
 
 Each frame processes input before tick callbacks. Key bindings run first, followed by the focused widget and the scene. A scene change discards the remaining queued events and cancels repeat. G0 and Fn + backtick both generate Escape. Simultaneous Escape sources produce a single press.
 
-Characters and navigation commands retain their initial mapping while held, even if a modifier is released first. Use `Mod::SHIFT_KEY` for Shift bindings to avoid the M5Cardputer driver's `SHIFT` macro.
+The RNG app calls `InputManager::setBackKey` to map the top-left backtick key to Escape on its own. The extra mapping is off by default in other apps. Fn and backtick also trigger Escape in either press order when they overlap. Menu selection waits for both keys to come up. Holding Fn and tapping backtick again sends another Escape. Other characters and navigation commands retain their initial mapping while held, even if a modifier is released first. Use `Mod::SHIFT_KEY` for Shift bindings to avoid the M5Cardputer driver's `SHIFT` macro.
 
 Arrow keys and the navigation shortcuts `;`, `.`, `,` and `/` repeat after 400 ms and at intervals of at least 80 ms. Repeat events carry no printable character. Selection, confirmation and cancellation require a fresh key press.
 

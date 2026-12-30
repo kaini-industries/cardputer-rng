@@ -128,7 +128,7 @@ def package_files(images, partitions, source_id):
     return {**images, "manifest.json": manifest, "SHA256SUMS": checksums.encode()}
 
 
-def verify(build, package=None, boot_app0=None, *, release=None):
+def verify(build, package=None, boot_app0=None, *, release=None, slot_size=None):
     # A directory passed on its own is a release, even if metadata is missing.
     if release is None:
         release = package is None and boot_app0 is None
@@ -138,11 +138,18 @@ def verify(build, package=None, boot_app0=None, *, release=None):
               for name in ("bootloader.bin", "partitions.bin", "firmware.bin")}
     parts = check_partitions(images["partitions.bin"])
     check_image("bootloader.bin", images["bootloader.bin"], TABLE_OFFSET)
-    check_image("firmware.bin", images["firmware.bin"], parts["app0"]["size"])
+    app = images["firmware.bin"]
+    check_image("firmware.bin", app, parts["app0"]["size"])
+    # A Launcher installation can have a smaller slot than standalone app0.
+    # Count the whole file, including alignment padding and the appended digest.
+    if slot_size is not None:
+        if not 0 < slot_size <= FLASH_BYTES:
+            raise ValueError(f"--slot-size must be between 1 and {FLASH_BYTES} bytes")
+        if len(app) > slot_size:
+            raise ValueError(f"firmware.bin ({len(app)} bytes) exceeds the {slot_size}-byte Launcher slot")
     # Check the marker compiled into main.cpp before generating any metadata.
     # A build left over from before a source edit must never be relabelled.
     source_id = source_sha256(ROOT)
-    app = images["firmware.bin"]
     if app.count(SOURCE_TAG) != 1 or SOURCE_TAG + source_id.encode() + b"\0" not in app:
         raise ValueError("firmware.bin has missing or stale source identity. Rebuild with PlatformIO")
     if release or package or boot_app0:
@@ -163,7 +170,14 @@ def verify(build, package=None, boot_app0=None, *, release=None):
                     (Path(staging) / name).write_bytes(data)
                 for name in files:
                     (Path(staging) / name).replace(package / name)
-    return len(images["firmware.bin"]), parts["app0"]["size"]
+    return len(app), parts["app0"]["size"]
+
+
+def parse_slot_size(text):
+    try:
+        return int(text, 16 if text.lower().startswith("0x") else 10)
+    except ValueError:
+        raise argparse.ArgumentTypeError("expected decimal or 0x-prefixed hexadecimal bytes") from None
 
 
 def main():
@@ -173,20 +187,25 @@ def main():
     parser.add_argument("--build-flags", action="store_true", help="emit the PlatformIO source identity flag")
     parser.add_argument("--package", type=Path, help="write the verified images and checksums here")
     parser.add_argument("--boot-app0", type=Path, help="override the Arduino boot_app0.bin path")
+    parser.add_argument("--slot-size", type=parse_slot_size, metavar="BYTES",
+                        help="also require firmware.bin to fit a Launcher slot (e.g. 0xc0000 or 786432)")
     args = parser.parse_args()
     if args.release and (args.raw_build or args.package or args.boot_app0):
         parser.error("release verification cannot use raw build or packaging options")
     try:
         if args.build_flags:
-            if args.release or args.raw_build or args.package or args.boot_app0:
+            if args.release or args.raw_build or args.package or args.boot_app0 or args.slot_size is not None:
                 parser.error("--build-flags must be used alone")
             print(f"""-DCARDPUTER_SOURCE_SHA256='"{source_sha256(ROOT)}"'""")
             return
         build = args.release or args.raw_build or ROOT / ".pio/build/cardputer-adv"
-        used, size = verify(build, args.package, args.boot_app0, release=args.release is not None)
+        used, size = verify(build, args.package, args.boot_app0, release=args.release is not None,
+                            slot_size=args.slot_size)
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
     print(f"Verified ESP32-S3, 8 MB, default_8MB.csv. Firmware uses {used}/{size} bytes.")
+    if args.slot_size is not None:
+        print(f"Firmware fits the {args.slot_size}-byte Launcher slot with {args.slot_size - used} bytes free.")
 
 
 if __name__ == "__main__":

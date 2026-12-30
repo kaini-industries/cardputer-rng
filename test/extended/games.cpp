@@ -85,6 +85,14 @@ static void checkVisuals() {
             frame(!i || i==3);
             assert(coin.hasResult && coin.isHeads==(word%2==0));
             assert(hardwareWords.empty() && hardwareReads==prev+1);
+            // Sample above the letter. One full turn shows the opposite
+            // face only between the two narrow gold edges.
+            const int left=coin.animFrames;
+            const bool edge=left==3 || left==9;
+            const bool heads=coin.isHeads != (left>3 && left<9);
+            assert(panel[40*SCREEN_W+120]==(edge ? theme().warning :
+                                            heads ? theme().accent : theme().success));
+            if (edge) assert(panel[55*SCREEN_W+125]==theme().bgPrimary);
         }
         assert(!coin.animFrames);
         assert(panel[55*SCREEN_W+134]==(word%2==0 ? theme().accent : theme().success));

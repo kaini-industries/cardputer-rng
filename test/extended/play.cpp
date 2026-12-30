@@ -53,7 +53,7 @@ void g0(int held=2) {
     M5Cardputer.BtnA.pressed=true; stepFrame(held);
     M5Cardputer.BtnA.pressed=false; stepFrame();
 }
-void escape() { burst({fn,grave,-grave,-fn}); }
+void escape() { tap(grave); }
 void baselines() {
     initialMenu[0]=panel;
     tap(down); initialMenu[1]=panel;
