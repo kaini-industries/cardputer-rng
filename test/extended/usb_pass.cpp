@@ -73,6 +73,8 @@ int main(int argc, char** argv) {
     setup();
     assert(running && keyboardInterrupt);
     appFrame();
+    expectNoSend({space,-space});
+    assert(scenes().active() == &menuScene && !fillCount);
     expectNoSend({enter,-enter});
     for (int i=0; i<7; ++i) appFrame();
     assert(scenes().active() == &rngScene && fillCount == 8);

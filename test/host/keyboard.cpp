@@ -25,6 +25,18 @@ void testStartup() {
     bus.failedWrite = -1;
     setup();
     assert(running && keyboardInterrupt && !CardGFX::initError());
+    loop();
+    assert(scenes().active() == &bootScene);
+
+    // A held Enter skips the intro without selecting Generate Key.
+    enqueue({enter});
+    loop();
+    assert(scenes().active() == &menuScene && scenes().depth() == 1);
+    for (uint32_t ms = 0; ms < BootScene::DURATION_MS; ms += FRAME_TIME_MS) loop();
+    assert(input().isKeyDown(Key::ENTER));
+    expectNoSend({-enter});
+    assert(scenes().active() == &menuScene && menuScene.menuList.selected() == 0);
+    assert(!hardwareReads && !fillCount && Serial1.sent.empty());
 }
 
 void testModifierMapping() {

@@ -1,7 +1,7 @@
 #ifndef COIN_SCENE_H
 #define COIN_SCENE_H
 
-#include <cardgfx.h>
+#include "arcade.h"
 #include <esp_random.h>
 #include <cmath>
 #include <cstdio>
@@ -14,8 +14,8 @@ using namespace CardGFX;
 
 class CoinScene : public Scene {
 public:
-    StatusBar topBar;
-    Label hintLabel;
+    UI::Header topBar;
+    UI::Hint hintLabel;
 
     bool hasResult = false;
     bool isHeads = false;
@@ -29,13 +29,7 @@ public:
     CoinScene() : Scene("coin") {}
 
     void setup() {
-        topBar.setBounds({0, 0, SCREEN_W, 11});
-        topBar.setDrawSeparator(true);
         addWidget(&topBar);
-
-        hintLabel.setBounds({0, SCREEN_H - 11, SCREEN_W, 11});
-        hintLabel.setAlign(Label::Align::Center);
-        hintLabel.setScale(1);
         addWidget(&hintLabel);
     }
 
@@ -84,46 +78,43 @@ public:
     }
 
     void onDrawOverlay(Canvas& fb, const Theme& theme) override {
-        bool animating = (animFrames > 0);
-
-        fb.fillRect(0, 12, SCREEN_W, SCREEN_H - 23, theme.bgPrimary);
-
-        int16_t cx = SCREEN_W / 2;
-        int16_t cy = 55;
-        int16_t r = 28;
-
-        if (animating) {
-            // One turn in 12 frames. Change faces only as the rim passes
-            // edge-on, then open smoothly onto the preselected result.
-            static constexpr uint8_t radii[] = {28, 24, 14, 3, 14, 24};
-            const int halfW = radii[animFrames % 6];
-            const bool showHeads = (animFrames > 3 && animFrames < 9) ? !isHeads : isHeads;
-            const uint16_t color = halfW == 3 ? theme.warning
-                                              : (showHeads ? theme.accent : theme.success);
-            for (int y = -r; y <= r; ++y) {
-                const int dx = int(halfW * std::sqrt(float(r * r - y * y)) / r + 0.5f);
-                fb.drawHLine(cx - dx, cy + y, 2 * dx + 1, color);
+        UI::stage(fb, theme);
+        // Project the two faces onto a changing ellipse. Swap faces only as
+        // the ridged edge passes through view, then land on the chosen side.
+        static constexpr uint8_t radii[] = {28, 24, 14, 3, 14, 24};
+        constexpr int cx = SCREEN_W / 2, cy = 55, r = 28;
+        const int halfW = radii[animFrames % 6];
+        const bool headsUp = (animFrames > 3 && animFrames < 9) ? !isHeads : isHeads;
+        const uint16_t face = (!hasResult || halfW == 3) ? theme.warning
+                             : (headsUp ? theme.accent : theme.success);
+        for (int y = -r; y <= r; ++y) {
+            const int dx = int(halfW * std::sqrt(float(r * r - y * y)) / r + 0.5f);
+            fb.drawHLine(cx - dx, cy + y + 3, 2 * dx + 1, theme.border);
+            fb.drawHLine(cx - dx, cy + y, 2 * dx + 1, face);
+            if (dx > 6) {
+                fb.drawHLine(cx - dx + 2, cy + y, 2, theme.bgPrimary);
+                fb.drawHLine(cx + dx - 3, cy + y, 2, theme.bgPrimary);
             }
-            if (halfW > 12) {
-                const char* letter = showHeads ? "H" : "T";
-                fb.drawText(cx - 7, cy - 10, letter, theme.bgPrimary, 3);
-            }
-        } else {
-            // A gold question mark invites the first flip without picking a side.
-            uint16_t coinColor = !hasResult ? theme.warning : (isHeads ? theme.accent : theme.success);
-            fb.fillCircle(cx, cy, r, coinColor);
+        }
+        if (halfW == r) {
             fb.drawCircle(cx, cy, r, theme.fgPrimary);
             fb.drawCircle(cx, cy, r - 4, theme.bgPrimary);
-
-            const char* letter = !hasResult ? "?" : (isHeads ? "H" : "T");
-            fb.drawText(cx - 7, cy - 10, letter, theme.bgPrimary, 3);
-
-            const char* resultText = !hasResult ? "ENTER to flip" : (isHeads ? "HEADS" : "TAILS");
-            if (matchWon()) resultText = isHeads ? "HEADS WIN!" : "TAILS WIN!";
-            int16_t tw = fb.textWidth(resultText, 2);
-            int16_t tx = (SCREEN_W - tw) / 2;
-            fb.drawText(tx, cy + r + 6, resultText, coinColor, 2);
+            for (int x = -16; x <= 16; x += 4)
+                fb.drawVLine(cx + x, cy + 26 - x * x / 52, 3, theme.bgPrimary);
         }
+        if (halfW > 12)
+            UI::center(fb, cy - 10, !hasResult ? "?" : (headsUp ? "H" : "T"), theme.bgPrimary, 3);
+
+        if (animFrames) return;
+        if (matchWon()) {
+            for (int x : {70, 170}) {
+                UI::star(fb, x, 47, theme.warning, 5);
+                UI::star(fb, x + 9, 35, theme.fgPrimary);
+            }
+        }
+        const char* result = !hasResult ? "ENTER to flip" : (isHeads ? "HEADS" : "TAILS");
+        if (matchWon()) result = isHeads ? "HEADS WIN!" : "TAILS WIN!";
+        UI::center(fb, 89, result, face, 2);
     }
 
 private:

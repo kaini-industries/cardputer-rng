@@ -10,6 +10,7 @@
 #include "coin_scene.h"
 #include "dice_scene.h"
 #include "menu_scene.h"
+#include "boot_scene.h"
 
 #if defined(ARDUINO_ARCH_ESP32)
 // The linker keeps this symbol so the verifier can identify the build inputs.
@@ -22,6 +23,7 @@ RNGScene rngScene;
 CoinScene coinScene;
 DiceScene diceScene;
 MenuScene menuScene;
+BootScene bootScene(menuScene);
 bool running = false;
 
 void stopWithError(const char* message) {
@@ -31,7 +33,7 @@ void stopWithError(const char* message) {
     if (M5.getDisplayCount()) {
         auto& display = M5Cardputer.Display;
         display.fillScreen(0);
-        display.setTextColor(0xFFFF);
+        display.setTextColor(UI::nightTheme().error);
         display.setCursor(4, 52);
         display.println(message);
     }
@@ -48,6 +50,7 @@ void setup() {
     // scanning, advertising, pairing or connection is needed.
     if (!btStart() || !btStarted()) return stopWithError("RNG radio unavailable");
 
+    CardGFX::setTheme(UI::nightTheme());
     CardGFX::input().setBackKey('`');  // The top-left key, with or without Fn.
     rngScene.setup();
     coinScene.setup();
@@ -56,7 +59,7 @@ void setup() {
     auto& scenes = CardGFX::scenes();
     if (!scenes.registerScene(&rngScene) || !scenes.registerScene(&coinScene) ||
         !scenes.registerScene(&diceScene) || !scenes.registerScene(&menuScene) ||
-        !scenes.push(&menuScene)) return stopWithError("Menu init failed");
+        !scenes.push(&bootScene)) return stopWithError("Menu init failed");
     running = true;
 }
 

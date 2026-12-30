@@ -1,7 +1,8 @@
 #ifndef DICE_SCENE_H
 #define DICE_SCENE_H
 
-#include <cardgfx.h>
+#include "arcade.h"
+#include "die_picker.h"
 #include <esp_random.h>
 #include <cstdio>
 
@@ -13,9 +14,9 @@ using namespace CardGFX;
 
 class DiceScene : public Scene {
 public:
-    StatusBar topBar;
-    Label hintLabel;
-    List diceList;
+    UI::Header topBar;
+    UI::Hint hintLabel;
+    DiePicker diceList;
 
     bool hasResult = false;
     bool selectingDie = true;
@@ -30,14 +31,10 @@ public:
     DiceScene() : Scene("dice") {}
 
     void setup() {
-        topBar.setBounds({0, 0, SCREEN_W, 11});
         topBar.setCenter("DICE ROLLER");
-        topBar.setDrawSeparator(true);
         addWidget(&topBar);
 
-        diceList.setBounds({0, 12, SCREEN_W, SCREEN_H - 23});
-        diceList.setScale(2);
-        diceList.setItemHeight(15);  // Seven rows of 14-pixel text, all visible.
+        diceList.setBounds({0, UI::BAR, SCREEN_W, UI::BODY});
         for (auto sides : DICE_SIDES) {
             char label[8];
             snprintf(label, sizeof(label), "d%u", sides);
@@ -50,9 +47,6 @@ public:
         });
         addWidget(&diceList, true);
 
-        hintLabel.setBounds({0, SCREEN_H - 11, SCREEN_W, 11});
-        hintLabel.setAlign(Label::Align::Center);
-        hintLabel.setScale(1);
         addWidget(&hintLabel);
     }
 
@@ -104,7 +98,7 @@ public:
         uint16_t sides = DICE_SIDES[selectedDie];
         bool animating = (animFrames > 0);
 
-        fb.fillRect(0, 12, SCREEN_W, SCREEN_H - 23, theme.bgPrimary);
+        UI::stage(fb, theme);
 
         // The scramble is cosmetic. Both results are fixed before the first frame.
         uint16_t displayNum = lastResult + secondResult;
@@ -116,30 +110,34 @@ public:
         char resultStr[8];
         snprintf(resultStr, sizeof(resultStr), "%u", displayNum);
 
-        uint8_t scale = (animating || displayNum >= 100) ? 3 : 4;
-
-        int16_t tw = fb.textWidth(resultStr, scale);
-        int16_t th = 7 * scale; // FONT_CHAR_H * scale
-        int16_t tx = (SCREEN_W - tw) / 2;
-        int16_t ty = 40;
-
-        fb.drawText(tx, ty, resultStr, theme.accent, scale);
+        const int scale = animating ? 3 : 4;
+        // The reticle contracts as the scramble settles.
+        const int extent = 44 + animFrames;
+        for (int side : {-1, 1}) {
+            const int x = SCREEN_W / 2 + side * extent;
+            const int left = side > 0 ? x - 9 : x;
+            for (int y : {32, 73}) {
+                fb.drawHLine(left, y, 10, theme.success);
+                fb.drawVLine(x, y == 32 ? y : y - 8, 9, theme.success);
+            }
+        }
+        UI::center(fb, animating ? 42 : 39, resultStr, theme.accent, scale);
 
         char dieLabel[16];
         if (secondResult && !animating)
             snprintf(dieLabel, sizeof(dieLabel), "%u + %u", lastResult, secondResult);
         else
             snprintf(dieLabel, sizeof(dieLabel), secondResult ? "2d%u" : "d%u", sides);
-        int16_t dlw = fb.textWidth(dieLabel, 2);
-        int16_t dlx = (SCREEN_W - dlw) / 2;
-        fb.drawText(dlx, ty + th + 10, dieLabel, theme.fgSecondary, 2);
+        UI::center(fb, 78, dieLabel, theme.fgPrimary, 2);
 
         if (animating) return;
         const char* badge = nullptr;
         if (secondResult == lastResult) badge = "DOUBLES!";
         else if (!secondResult && sides == 20 && lastResult == 20) badge = "NAT 20!";
         if (badge) {
-            fb.drawText((SCREEN_W - fb.textWidth(badge, 2)) / 2, 101, badge, theme.warning, 2);
+            UI::star(fb, 61, 108, theme.warning, 3);
+            UI::star(fb, 179, 108, theme.warning, 3);
+            UI::center(fb, 101, badge, theme.warning, 2);
         }
     }
 

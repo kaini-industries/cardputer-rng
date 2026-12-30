@@ -89,15 +89,18 @@ static void expectLine(int y, const std::string& text, uint16_t color, int scale
     assert(expected.create(SCREEN_W, scale == 2 ? 14 : 28));
     expected.fill(theme().bgPrimary);
     const int width = expected.textWidth(text.c_str(), scale);
-    assert(width <= SCREEN_W);
+    // Check the entire text area, excluding skyline, reticle and flanking stars.
+    const int margin = scale == 4 ? 78 : (y == 101 ? 65 : 60);
+    assert(width <= SCREEN_W - 2 * margin);
     expected.drawText((SCREEN_W - width) / 2, 0, text.c_str(), color, scale);
-    expectPixels(expected, y);
+    for (int row = 0; row < expected.height(); ++row)
+        assert(std::equal(expected.row(row) + margin, expected.row(row) + SCREEN_W - margin,
+                          panel.begin() + (y + row) * SCREEN_W + margin));
 }
 static void checkMatches(CoinScene& coin) {
     Canvas header;
-    assert(header.create(SCREEN_W, 11));
-    StatusBar score;
-    score.setBounds({0, 0, SCREEN_W, 11});
+    assert(header.create(SCREEN_W, UI::BAR));
+    UI::Header score;
     score.setCenter("BEST OF 3");
     for (const std::string game : {"HH", "TT", "HTH", "HTT", "THH", "THT"}) {
         tap(' ');
@@ -136,9 +139,9 @@ static void checkPairs(DiceScene& die, unsigned sides) {
         expectLine(101, "", theme().warning);
         for (int i = 0; i < DiceScene::ANIM_TOTAL; ++i) frame(i == 3);
         assert(!die.animFrames && die.lastResult == a && die.secondResult == b);
-        expectLine(40, std::to_string(a + b), theme().accent, a + b >= 100 ? 3 : 4);
-        expectLine(a + b >= 100 ? 71 : 78, std::to_string(a) + " + " + std::to_string(b),
-                   theme().fgSecondary);
+        expectLine(39, std::to_string(a + b), theme().accent, 4);
+        expectLine(78, std::to_string(a) + " + " + std::to_string(b),
+                   theme().fgPrimary);
         expectLine(101, a == b ? "DOUBLES!" : "", theme().warning);
     };
     // Each die must retry independently, including the largest 100 + 100 roll.
@@ -197,7 +200,7 @@ static void checkVisuals() {
             assert(!die.animFrames && hardwareWords.empty());
             assert(hardwareReads==prev+2+DiceScene::ANIM_TOTAL-1);
             assert(!die.secondResult);
-            expectLine(40, std::to_string(face), theme().accent, face == 100 ? 3 : 4);
+            expectLine(39, std::to_string(face), theme().accent, 4);
             expectLine(101, sizes[k] == 20 && face == 20 ? "NAT 20!" : "", theme().warning);
             checked++;
         }
@@ -208,6 +211,7 @@ static void checkVisuals() {
 }
 int main(){
     assert(CardGFX::init());
+    setTheme(UI::nightTheme());
     input().setBackKey('`');
     checkMapping();
     checkVisuals();

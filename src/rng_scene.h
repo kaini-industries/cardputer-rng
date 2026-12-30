@@ -1,6 +1,6 @@
 #pragma once
 
-#include <cardgfx.h>
+#include "ui.h"
 #include <cstdio>
 #include "key_session.h"
 #include "key_view.h"
@@ -14,10 +14,7 @@ public:
     void pollImu() { session.pollImu(); }
 
     void setup() {
-        topBar.setBounds({0, 0, CardGFX::SCREEN_W, 11});
         addWidget(&topBar);
-        hint.setBounds({0, 124, CardGFX::SCREEN_W, 11});
-        hint.setAlign(CardGFX::Label::Align::Center);
         addWidget(&hint);
     }
 
@@ -117,6 +114,8 @@ public:
                 flow = Flow::UsbPrompt;
                 promptKey = key;
                 statusStart = millis();
+                topBar.setCenter("USB EXPORT");
+                topBar.setRight("256 B");
                 hint.setText("Release U for USB prompt");
             } else {
                 notice(port.blocked() ? "USB disabled until restart"
@@ -131,34 +130,36 @@ public:
     }
 
     void onDrawOverlay(CardGFX::Canvas& fb, const CardGFX::Theme& theme) override {
-        fb.fillRect(0, 11, CardGFX::SCREEN_W, 113, theme.bgPrimary);
+        fb.fillRect(0, UI::BAR, CardGFX::SCREEN_W, UI::BODY, theme.bgPrimary);
         if (session.status() == State::Ready) {
             if (flow == Flow::PrintPrompt || flow == Flow::Printing || flow == Flow::Testing)
                 return drawPrint(fb, theme);
+            if (flow == Flow::UsbPrompt || flow == Flow::UsbSending)
+                return drawUsb(fb, theme);
             auto current = view();
             KeyView::Row line;
             for (size_t i = 0; i < KeyView::ROWS; ++i) {
                 if (!current.row(page * KeyView::ROWS + i, line)) {
-                    if (i == 0) centered(fb, 60, "No accepted values", theme.fgSecondary);
+                    if (i == 0) UI::center(fb, 60, "No accepted values", theme.fgSecondary);
                     break;
                 }
-                fb.drawText(4, 15 + 8 * i, line,
-                            mode == DisplayMode::HEX_VIEW ? theme.fgPrimary : theme.accent, 1);
+                // Alternating ink helps the eye follow a full 38-character row.
+                fb.drawText(6, UI::BAR + 3 + 8 * i, line, i % 2 ? theme.fgPrimary : theme.accent);
             }
             clean(line);
         } else if (session.status() == State::Generating) {
             drawProgress(fb, theme);
         } else if (session.status() == State::Unavailable) {
-            centered(fb, 52, "ESP32-S3 hardware RNG unavailable", theme.warning);
-            centered(fb, 74, "No key generated", theme.fgPrimary);
+            UI::center(fb, 45, "NO KEY GENERATED", theme.error, 2);
+            UI::center(fb, 77, "ESP32-S3 hardware RNG unavailable", theme.fgPrimary);
         }
     }
 
 private:
     using State = KeySession::State;
     KeySession session;
-    CardGFX::StatusBar topBar;
-    CardGFX::Label hint;
+    UI::Header topBar;
+    UI::Hint hint;
     DisplayMode mode = DisplayMode::OTP;
     size_t page = 0;
     enum class Flow { Idle, UsbPrompt, ReleaseP, PrintPrompt, UsbSending, Printing, Testing, Notice };
@@ -217,27 +218,35 @@ private:
         invalidate();
     }
 
-    static void centered(CardGFX::Canvas& fb, int y, const char* msg, uint16_t color) {
-        fb.drawText((CardGFX::SCREEN_W - fb.textWidth(msg, 1)) / 2, y, msg, color, 1);
-    }
-
     void drawProgress(CardGFX::Canvas& fb, const CardGFX::Theme& theme) const {
         constexpr int blocks = KeySession::SIZE / KeySession::BLOCK_SIZE;
         constexpr int width = 20, gap = 4;
         constexpr int left = (CardGFX::SCREEN_W - blocks * (width + gap) + gap) / 2;
         const int done = session.completedBlocks();
 
-        centered(fb, 34, session.usedImu() ? "ESP32-S3 hardware RNG + IMU"
-                                          : "ESP32-S3 hardware RNG", theme.fgSecondary);
+        UI::center(fb, 32, session.usedImu() ? "ESP32-S3 hardware RNG + IMU"
+                                            : "ESP32-S3 hardware RNG", theme.fgSecondary);
         char progress[24];
         snprintf(progress, sizeof(progress), "%u / %u bytes",
                  unsigned(done * KeySession::BLOCK_SIZE), unsigned(KeySession::SIZE));
-        fb.drawText((CardGFX::SCREEN_W - fb.textWidth(progress, 2)) / 2, 54,
-                    progress, theme.fgPrimary, 2);
+        UI::center(fb, 53, progress, theme.fgPrimary, 2);
         for (int i = 0; i < blocks; ++i) {
-            fb.fillRect(left + i * (width + gap), 84, width, 9,
-                        i < done ? theme.accent : theme.border);
+            UI::band(fb, left + i * (width + gap) - 3, 83, width + 6, 13, 6,
+                     i < done ? theme.accent : theme.divider);
         }
+    }
+
+    void drawUsb(CardGFX::Canvas& fb, const CardGFX::Theme& theme) const {
+        const bool sending = flow == Flow::UsbSending;
+        const auto color = sending ? theme.accent : theme.warning;
+        for (int i = 0; i < 2; ++i) {
+            const int y = i ? 104 : 26;
+            for (int x = 17; x < 220; x += 9)
+                UI::band(fb, x, y, 8, 5, 3, color);
+        }
+        UI::center(fb, 44, sending ? "SENDING FULL KEY" : "SEND FULL KEY?", color, 2);
+        UI::center(fb, 72, "OTP / Digits / Binary / Hex", theme.fgPrimary);
+        UI::center(fb, 86, "Copies may remain on the computer", theme.fgSecondary);
     }
 
     void drawPrint(CardGFX::Canvas& fb, const CardGFX::Theme& theme) const {
@@ -245,23 +254,31 @@ private:
         const KeyView pad(session.data(), KeySession::SIZE, padMode);
         char label[40];
         snprintf(label, sizeof(label), "%s  x %u", numeric ? "00-49" : "1-9 0 A-Z", copies);
-        fb.drawText((CardGFX::SCREEN_W - fb.textWidth(label, 2)) / 2, 19, label, theme.warning, 2);
+        UI::center(fb, 20, label, theme.warning, 2);
         snprintf(label, sizeof(label), "%u %s  /  %u baud", unsigned(pad.tokenCount()),
                  numeric ? "pairs" : "symbols", BAUD[baudIndex]);
-        centered(fb, 41, label, theme.fgSecondary);
+        UI::center(fb, 41, label, theme.fgSecondary);
         if (flow != Flow::PrintPrompt) {
-            centered(fb, 69, flow == Flow::Testing ? "Sending test slip..." : "Sending pad...",
-                     theme.fgPrimary);
-            centered(fb, 94, "Check paper for matching END line", theme.fgSecondary);
+            UI::center(fb, 67, flow == Flow::Testing ? "SENDING TEST SLIP" : "SENDING PAD",
+                       theme.accent, 2);
+            UI::center(fb, 97, "Check paper for matching END line", theme.fgSecondary);
             return;
+        }
+        // A perforated slip shows the actual first two lines, including indices.
+        fb.fillRect(20, 54, 200, 28, theme.bgSecondary);
+        for (int x = 20; x < 220; x += 5) {
+            fb.drawHLine(x, 54, 3, theme.border);
+            fb.drawHLine(x, 81, 3, theme.border);
         }
         KeyView::Row line;
         for (size_t i = 0; i < 2 && pad.row(i, line, true); ++i)
-            centered(fb, 58 + 11 * i, line, theme.accent);
+            UI::center(fb, 59 + 11 * i, line, theme.accent);
         clean(line);
-        centered(fb, 91, printer.remaining() == 1 ? "Last copy / format locked"
-                                                 : "[SPC] Format   [1/2] Copies", theme.fgPrimary);
-        centered(fb, 105, "[B] Baud       [T] Test slip", theme.fgPrimary);
+        if (printer.remaining() == 1)
+            UI::center(fb, 91, "Last copy / format locked", theme.warning);
+        else
+            UI::shortcuts(fb, 91, "[SPC] Format   [1/2] Copies", theme);
+        UI::shortcuts(fb, 106, "[B] Baud       [T] Test slip", theme);
     }
 
     void printPrompt(const char* message) {
@@ -297,7 +314,7 @@ private:
 
         if (usb) {
             if (key == 'u') {
-                hint.setText("Send FULL key to USB? [Y]Yes [N]No");
+                hint.setText("[Y] Send to USB   [N] Cancel");
             } else if (key == 'y') {
                 flow = Flow::UsbSending;
                 hint.setText("Sending USB...  [N] Stop  [`] Menu");

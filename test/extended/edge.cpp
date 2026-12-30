@@ -24,7 +24,7 @@ void testBack(bool fromDice, int pending, int held) {
     compare(initialMenu[fromDice?2:1]);
 }
 int main() {
-    setup(); stepFrame(); baselines();
+    bootToMenu(); baselines();
     for(bool dice : {false,true}) {
         tap(down);
         for(int pending:{0,1,2}) for(int held:{1,2,3}) testBack(dice,pending,held);

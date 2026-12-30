@@ -4,32 +4,42 @@
 
 Generate a 256-byte random key on an [M5Stack Cardputer ADV](https://docs.m5stack.com/en/core/Cardputer-Adv) and print one or two matching pads over the Grove port. Choose **00–49** or **1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ**. Key generation, coin flips and dice work on battery without a printer or network connection.
 
-[v0.6 Launcher BIN](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.6/Cardputer-RNG-ADV-v0.6.bin) · [Standalone ZIP](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.6/cardputer-adv-v0.6-firmware.zip) · [Release notes](https://github.com/kaini-industries/cardputer-rng/releases/tag/v0.6) · [Install](#install) · [Grove wiring and printing](#print-a-pad-over-grove) · [Controls](#controls) · [Build and test](#build-and-test)
+[v0.7 Launcher BIN](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.7/Cardputer-RNG-ADV-v0.7.bin) · [v0.7 standalone ZIP](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.7/cardputer-adv-v0.7-firmware.zip) · [Release notes](https://github.com/kaini-industries/cardputer-rng/releases/tag/v0.7) · [Install](#install) · [Grove wiring and printing](#print-a-pad-over-grove) · [Controls](#controls) · [Build and test](#build-and-test)
 
-![Simulated ADV key screen and print previews for two numeric copies and one alphanumeric copy](docs/images/adv-printer.png)
+## What's new in v0.7
 
-## What's new in v0.6
+[Watch the startup animation](docs/images/adv-startup.gif). Green hexadecimal rain reveals the RNG logo, then the menu opens after 1.8 seconds. Tap **Enter** to skip straight to the menu. Press it again to select an item. The rain uses a visual pattern independent of key generation.
+
+The new dark theme carries the skyline into coin flips and dice rolls. The picker previews each die in wireframe. Alternating mint and white rows help you track a key across the screen, and a separate USB prompt shows which formats will leave the device.
+
+![Startup, menu, generation, coin match, die picker, pair result, key, USB confirmation and print preview on the simulated ADV](docs/images/adv-night.png)
+
+These previews use simulated data. [Download the individual screenshots](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.7/cardputer-adv-v0.7-screenshots.zip) at the native 240 × 135 resolution.
+
+## Changes in v0.6
+
+[View the simulated v0.6 key and print previews](docs/images/adv-printer.png).
 
 Press **P** on the key screen to preview an indexed numeric or alphanumeric pad. Each slip carries the key's eight-character hex fingerprint. You can send up to two matching copies per key.
 
 Printing has been tested in simulation only. Before connecting a printer, [check the logic levels and wire a separate power supply](#wire-the-printer). Press **T** in print setup to try a test slip without sending key material.
 
+## Install
+
 > [!WARNING]
 > **Upgrading from v0.1 or v0.2?** Leave the expansion bus disconnected. The old transistor circuit can exceed the [ESP32-S3 GPIO voltage limit](https://docs.espressif.com/projects/esp-faq/en/latest/hardware-related/hardware-design.html#what-is-the-voltage-tolerance-of-gpios-of-esp-chips). Power off the board and unplug USB before removing any old wiring.
 
-## Install
-
-This build targets the **Cardputer ADV only**. Back up anything you want to keep on the board before changing firmware. The old CoreS3 build used a different partition layout. [SHA-256 checksums](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.6/SHA256SUMS) cover both v0.6 downloads.
+This build targets the **Cardputer ADV only**. Back up anything you want to keep on the board before changing firmware. The old CoreS3 build used a different partition layout. [SHA-256 checksums](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.7/SHA256SUMS) cover the v0.7 firmware and preview downloads.
 
 ### Keep bmorcelli Launcher
 
-Copy [`Cardputer-RNG-ADV-v0.6.bin`](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.6/Cardputer-RNG-ADV-v0.6.bin) to your SD card. It's the same app as [`firmware.bin`](bin/cardputer-adv/firmware.bin) in the v0.6 checkout. Install it from [Launcher](https://github.com/bmorcelli/Launcher) and leave **Boot to Launcher** enabled. The standalone flash and PlatformIO upload instructions below replace Launcher.
+Copy [`Cardputer-RNG-ADV-v0.7.bin`](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.7/Cardputer-RNG-ADV-v0.7.bin) to your SD card. It matches [`firmware.bin`](bin/cardputer-adv/firmware.bin) in the v0.7 checkout. Install it from [Launcher](https://github.com/bmorcelli/Launcher) and leave **Boot to Launcher** enabled. The standalone flash and PlatformIO upload instructions below replace Launcher.
 
-The included printer build uses **744,816 bytes**, leaving **41,616 bytes free** in a 768 KiB slot. Slot sizes depend on your installed apps. Check the image with `python3 tools/verify_firmware.py --slot-size 0xc0000 bin/cardputer-adv` from the project root. Substitute your slot size in bytes if it differs.
+The v0.7 build uses **749,456 bytes**, leaving **36,976 bytes free** in a 768 KiB slot. Slot sizes depend on your installed apps. Check the image with `python3 tools/verify_firmware.py --slot-size 0xc0000 bin/cardputer-adv` from the project root. Substitute your slot size in bytes if it differs.
 
 ### Standalone installation
 
-1. Extract [`cardputer-adv-v0.6-firmware.zip`](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.6/cardputer-adv-v0.6-firmware.zip) and open the extracted folder in a terminal, or use [`bin/cardputer-adv/`](bin/cardputer-adv/) in the v0.6 checkout. Keep the four images, manifest and checksums from the same build together.
+1. Extract the [v0.7 standalone ZIP](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.7/cardputer-adv-v0.7-firmware.zip) and open the extracted folder in a terminal, or use [`bin/cardputer-adv/`](bin/cardputer-adv/) in the v0.7 checkout. Keep the four images, manifest and checksums from the same build together.
 2. Connect the ADV with a USB data cable. If it doesn't enter [download mode](https://docs.m5stack.com/en/core/Cardputer-Adv#download-mode), switch it off, hold **G0** while connecting USB, then release G0 once it powers up.
 3. With [esptool 5](https://docs.espressif.com/projects/esptool/en/latest/esp32s3/esptool/basic-commands.html) installed, replace `PORT` with the ADV's serial port and flash the matching image set.
 
@@ -188,7 +198,8 @@ On a Cardputer ADV, a temporary **v0.4** test build fed switch events through th
 
 ### Try it on the board
 
-- Boot on battery and again over USB. Try a single flip, then press **Space** and play a match. Check that a rematch resets the scores before the first flip lands.
+- Boot on battery and watch the rain give way to the menu. Boot again over USB and hold **Enter** during the rain. The menu should stay on **Generate Key** without starting a request.
+- Try a single flip, then press **Space** and play a match. Check that a rematch resets the scores before the first flip lands.
 - Highlight d6, press **2**, and check the sum. Reroll with **Enter**. Tap **backtick** for the picker, press **Enter** for one die, then tap **backtick** twice to reach the menu.
 - Generate disposable results at rest and in motion. Look for `+IMU`, switch formats, and verify that the fingerprint stays fixed.
 - Try cancelling, regenerating, and leaving the key screen. Check that USB stays quiet until confirmation.

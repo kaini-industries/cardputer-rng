@@ -110,9 +110,13 @@ static void focus() {
 }
 
 static void listScrolling() {
-    DiceScene dice;
-    dice.setup();
-    List& list = dice.diceList;
+    // Exercise the library's scrolling renderer independently of DiePicker.
+    List list;
+    list.setBounds({0, 0, SCREEN_W, 112});
+    list.setScale(2);
+    list.setItemHeight(15);
+    for (auto sides : DiceScene::DICE_SIDES)
+        list.addItem(("d" + std::to_string(sides)).c_str());
     list.setFocused(true);
     Canvas panel;
     assert(panel.create(list.bounds().w, list.bounds().h));
@@ -126,7 +130,7 @@ static void listScrolling() {
         }
     };
 
-    // The ADV picker fits all seven enlarged labels without scrolling.
+    // All seven enlarged labels fit at the explicit row height.
     for (int i = 0; i < 6; ++i) {
         assert(list.onInput({EventType::KeyDown, '.'}));
     }
@@ -244,6 +248,12 @@ static void diceControls() {
         if (index) tap('.');
         assert(dice.diceList.selected() == index);
         assert(dice.diceList.getItem(index) == "d" + std::to_string(sides));
+        // At x=13 even the narrow end of the angled highlight spans the
+        // entire selected row. All seven rows must stay visible.
+        for (int y = 0; y < UI::BODY; ++y) {
+            const int top = 2 + 15 * index;
+            assert((display[UI::BAR + y][13] == theme().accent) == (y >= top && y < top + 15));
+        }
         hardwareWords = {0};
         tap(Key::ENTER);
         assert(dice.selectedDie == index);

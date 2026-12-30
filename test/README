@@ -26,17 +26,19 @@ Set CXX to choose a different compatible compiler. No board is required.
                  contention, rejected transfers, callback timing, buffer lifetime,
                  lost line endings, retries and per-packet and overall timeouts.
   gfx.cpp        Checks clipping, grids, rounded corners, focus, transitions and
-                 display updates. Exercises all seven die sizes, cancellation
-                 and d100 scrolling at different font sizes.
+                 display updates. Exercises all seven picker highlights, rolls,
+                 cancellation and generic list scrolling at different font sizes.
   app.cpp        Runs the real application with simulated hardware. Checks
-                 startup, immediate generation, the +IMU label, cancellation
+                 startup rain, clock wrap, automatic menu entry, immediate
+                 generation, key row pixels, the +IMU label, cancellation
                  before the final block, regeneration, controller failure,
                  single flips, match and rematch hints, picker restoration,
                  screen clearing, USB confirmation, slow transfers, print setup,
                  baud changes, locked reprints, new keys and cancellation.
   keyboard.cpp   Runs the pinned ADV keyboard reader with a simulated TCA8418.
                  One driver error is expected during the missing-device test.
-                 Checks startup, modifiers, one-key Back, both orders of Fn and backtick,
+                 Checks held Enter to skip startup, modifiers, one-key Back,
+                 both orders of Fn and backtick,
                  two taps with Fn held, overlapping Back and Enter presses,
                  G0 with a full queue, a failed event count read, an immediate
                  fresh selection after G0, pair rolls with the 2 key, best-of-three

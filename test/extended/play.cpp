@@ -54,6 +54,14 @@ void g0(int held=2) {
     M5Cardputer.BtnA.pressed=false; stepFrame();
 }
 void escape() { tap(grave); }
+void bootToMenu() {
+    setup();
+    // A navigation key used to skip must not repeat into the menu.
+    burst({down});
+    stepFrame(KEY_REPEAT_DELAY_MS / FRAME_TIME_MS + 1);
+    burst({-down});
+    assert(scenes().active() == &menuScene && menuScene.menuList.selected() == 0);
+}
 void baselines() {
     initialMenu[0]=panel;
     tap(down); initialMenu[1]=panel;
@@ -166,7 +174,7 @@ void overlap() {
 }
 int main(int argc,char** argv) {
     int rounds=argc>1?std::atoi(argv[1]):500;
-    setup(); stepFrame(); baselines(); repeat();
+    bootToMenu(); baselines(); repeat();
     for(int i=0;i<rounds;i++) {
         hardwareWords={uint32_t(i%2)}; coin(i);
         dice(i); key(i);

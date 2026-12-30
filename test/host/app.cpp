@@ -48,37 +48,51 @@ void boot() {
     assert(!running && message == "RNG radio unavailable" && hardwareReads == 0);
     assert(!fillCount);
     radioCanStart = true;
+    clockMs = UINT32_MAX - BootScene::DURATION_MS / 2; // Wrap during the rain.
     setup();
-    assert(running && radioRunning);
-    loop(); // Draw the menu. The very next Enter should start a request.
-    assert(scenes().active() == &menuScene && Serial.sent.empty() && !fillCount);
-    assert(M5.Imu.updates == 1 && !M5.Imu.reads);
+    assert(running && radioRunning && scenes().active() == &bootScene);
+
+    // Each tick samples the clock before its frame delay. The first tick at
+    // or past the deadline must replace the intro, leaving just the menu.
+    constexpr auto rainFrames = (BootScene::DURATION_MS + FRAME_TIME_MS - 1) / FRAME_TIME_MS;
+    frames(rainFrames / 2);
+    assert(scenes().active() == &bootScene);
+    const auto rain = panel;
+    frames(rainFrames - rainFrames / 2);
+    assert(scenes().active() == &bootScene);
+    // Only the rain is drawn above the logo. The progress bar alone
+    // must not satisfy the motion check.
+    assert(!std::equal(rain.begin(), rain.begin() + 35 * SCREEN_W, panel.begin()));
+    loop();
+    assert(scenes().active() == &menuScene && scenes().depth() == 1 && panel != rain);
+    assert(M5.Imu.updates == rainFrames + 1 && !M5.Imu.reads);
+    assert(!hardwareReads && !fillCount && Serial.sent.empty() && Serial1.sent.empty());
 }
 
 void checkTitle(const char* title, const char* pages) {
     Canvas expected;
-    assert(expected.create(SCREEN_W, 11));
-    StatusBar header;
-    header.setBounds({0, 0, SCREEN_W, 11});
+    assert(expected.create(SCREEN_W, UI::BAR));
+    UI::Header header;
     header.setCenter(title);
     header.setRight(pages);
     header.onDraw(expected, theme());
     // Only the fingerprint on the left varies with the generated data.
-    for (int row = 0; row < 11; ++row)
+    for (int row = 0; row < UI::BAR; ++row)
         assert(std::equal(expected.row(row) + 60, expected.row(row) + SCREEN_W,
                           panel.begin() + row * SCREEN_W + 60));
 }
 
 void checkHint(const char* text) {
     Canvas expected;
-    assert(expected.create(SCREEN_W, 11));
+    assert(expected.create(SCREEN_W, UI::BAR));
     const int width = expected.textWidth(text);
     assert(width <= SCREEN_W);
-    expected.fill(theme().bgPrimary);
-    expected.drawText((SCREEN_W - width) / 2, 2, text, theme().fgPrimary);
-    for (int row = 0; row < 11; ++row)
+    UI::Hint hint;
+    hint.setText(text);
+    hint.onDraw(expected, theme());
+    for (int row = 0; row < UI::BAR; ++row)
         assert(std::equal(expected.row(row), expected.row(row) + SCREEN_W,
-                          panel.begin() + (SCREEN_H - 11 + row) * SCREEN_W));
+                          panel.begin() + (UI::FOOT + row) * SCREEN_W));
 }
 
 void generateFromMenu() {
@@ -90,6 +104,27 @@ void generateFromMenu() {
     frames(7);
     assert(fillCount == previous + 8 && fillBytes == bytes + KeySession::SIZE);
     assert(Serial.sent.empty());
+}
+
+// With IMU disabled, the fixture supplies a known byte stream. Compare
+// every pixel of the data area, including the last row and unused space.
+void checkKeyRows(DisplayMode mode, size_t page = 0) {
+    uint8_t data[KeySession::SIZE];
+    for (size_t i = 0; i < sizeof(data); ++i)
+        data[i] = fillByteAt(fillBytes - sizeof(data) + i);
+    KeyView current(data, sizeof(data), mode);
+    Canvas expected;
+    assert(expected.create(SCREEN_W, UI::BODY));
+    expected.fill(theme().bgPrimary);
+    for (size_t i = 0; i < KeyView::ROWS; ++i) {
+        KeyView::Row row;
+        if (!current.row(page * KeyView::ROWS + i, row)) break;
+        assert(expected.textWidth(row) <= SCREEN_W - 12 && 3 + i * 8 + 7 <= UI::BODY);
+        expected.drawText(6, 3 + i * 8, row, i % 2 ? theme().fgPrimary : theme().accent);
+    }
+    for (int row = 0; row < UI::BODY; ++row)
+        assert(std::equal(expected.row(row), expected.row(row) + SCREEN_W,
+                          panel.begin() + (UI::BAR + row) * SCREEN_W));
 }
 
 void checkExportedHex(const std::string& output) {
@@ -131,6 +166,15 @@ void testUsbConsent() {
     loop();
     expectCancelled();
     press('u');
+    checkTitle("USB EXPORT", "256 B");
+    checkHint("[Y] Send to USB   [N] Cancel");
+    // Confirmation replaces the data rows and keeps the fingerprint visible.
+    for (int row = 0; row < UI::BAR; ++row) {
+        const auto offset = row * SCREEN_W;
+        assert(std::equal(panel.begin() + offset, panel.begin() + offset + 54,
+                          firstPage.begin() + offset));
+    }
+    assert(panel[26 * SCREEN_W + 21] == theme().warning);
     press('n');
     expectCancelled();
     press('u');
@@ -217,15 +261,18 @@ void testInterface() {
 
     generateFromMenu();
     checkTitle("OTP", "[,/] 1/2");
+    checkKeyRows(DisplayMode::OTP);
     checkHint("[SPC]View [P]Print [U]USB [ENT]New [`]Up");
     const auto firstPage = panel;
     press('/');
     checkTitle("OTP", "[,/] 2/2");
+    checkKeyRows(DisplayMode::OTP, 1);
     assert(panel != firstPage);
     press(',');
     assert(panel == firstPage);
     for (int i = 0; i < 5; ++i) {
         press(' ');
+        checkKeyRows(static_cast<DisplayMode>((i + 1) % 5));
         if (i == 3) checkTitle("ALPHANUM", "1/1");
         assert((panel == firstPage) == (i == 4));
     }
