@@ -14,7 +14,10 @@ bool init(uint8_t rotation, uint8_t brightness) {
     auto cfg = M5.config();
     cfg.serial_baudrate = 115200;
     cfg.internal_imu = true;
+    // Reserve the ADV Grove pins for the printer. Do not probe external I2C.
     cfg.external_imu = false;
+    cfg.external_rtc = false;
+    cfg.external_display_value = 0;
     M5Cardputer.begin(cfg, true);  // Enable the keyboard.
     if (!M5.getDisplayCount()) return false;
 

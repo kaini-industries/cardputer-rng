@@ -7,7 +7,7 @@ Run the following from the project root with Python 3.11 and Clang with C++20.
     python3 tools/verify_firmware.py --slot-size 0xc0000
     python3 tools/verify_firmware.py --slot-size 0xc0000 bin/cardputer-adv
 
-The six C++ host suites use AddressSanitizer and UndefinedBehaviorSanitizer.
+The seven C++ host suites use AddressSanitizer and UndefinedBehaviorSanitizer.
 They compile the project's sources with synthetic peripherals in host/stubs
 and host/keyboard_stubs. The runner also checks both header include orders.
 Set CXX to choose a different compatible compiler. No board is required.
@@ -18,6 +18,10 @@ Set CXX to choose a different compatible compiler. No board is required.
                  generation while still or without a sensor, stale data, partial
                  result wiping and controller loss before and during a draw.
   key_view.cpp   Reassembles every page and checks USB output for all byte values.
+  pad_printer.cpp
+                 Checks Grove TX on GPIO1, test slips, both complete pad formats,
+                 indices, matching copies, rate limiting across clock wrap,
+                 the two-copy cap, failed initialization, short writes and stalls.
   usb_export.cpp Simulates the CDC FIFO and endpoint separately. Checks claim
                  contention, rejected transfers, callback timing, buffer lifetime,
                  lost line endings, retries and per-packet and overall timeouts.
@@ -28,14 +32,15 @@ Set CXX to choose a different compatible compiler. No board is required.
                  startup, immediate generation, the +IMU label, cancellation
                  before the final block, regeneration, controller failure,
                  single flips, match and rematch hints, picker restoration,
-                 screen clearing, USB confirmation, slow transfers and cancellation.
+                 screen clearing, USB confirmation, slow transfers, print setup,
+                 baud changes, locked reprints, new keys and cancellation.
   keyboard.cpp   Runs the pinned ADV keyboard reader with a simulated TCA8418.
                  One driver error is expected during the missing-device test.
                  Checks startup, modifiers, one-key Back, both orders of Fn and backtick,
                  two taps with Fn held, overlapping Back and Enter presses,
                  G0 with a full queue, a failed event count read, an immediate
                  fresh selection after G0, pair rolls with the 2 key, best-of-three
-                 scoring, USB confirmation and keyboard cancellation during a transfer.
+                 scoring, USB and printer confirmation, and keyboard cancellation.
 
 test_firmware.py checks that packaging rejects incomplete releases, damaged
 or incompatible images, stale builds and oversized Launcher apps when a slot
@@ -50,7 +55,7 @@ stream even when Python runs with optimization enabled.
 
 The deterministic fixtures in host/stubs/esp_random.h and host/stubs/imu.h
 test software behavior only. They cannot assess entropy, sensor health, timing,
-battery use or delivery to a USB host. See the stock-device checklist in README.md.
+battery use or delivery to a USB host or printer. See the hardware checklist in README.md.
 
 Optional extended checks
 

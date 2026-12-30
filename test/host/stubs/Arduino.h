@@ -27,3 +27,20 @@ inline struct SerialMock {
         return size;
     }
 } Serial;
+
+constexpr unsigned SERIAL_8N1 = 0x800001c;
+inline struct PrinterUartMock {
+    bool active = false, failInit = false, failDrain = false, shortWrite = false;
+    unsigned baud = 0, config = 0;
+    int rx = -1, tx = -1;
+    std::string sent;
+    void begin(unsigned speed, unsigned frame, int readPin, int writePin) {
+        active = !failInit;
+        baud = speed;
+        config = frame;
+        rx = readPin;
+        tx = writePin;
+    }
+    void end() { active = false; }
+    operator bool() const { return active; }
+} Serial1;

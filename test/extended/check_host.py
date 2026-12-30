@@ -38,7 +38,7 @@ with TemporaryDirectory(prefix='adv-extra-') as tmp:
                'utility/Keyboard/KeyboardReader/TCA8418','utility/Adafruit_TCA8418/Adafruit_TCA8418')]
     extras = [reader,Path("test/host/keyboard_stubs")]
     objects = []
-    for source in [*gfx,*crypto,Path('src/usb_export.cpp'),*drivers]:
+    for source in [*gfx,*crypto,Path('src/usb_export.cpp'),Path('src/pad_printer.cpp'),*drivers]:
         obj = out / (source.stem+'.o')
         run([*flags,*['-I'+str(p) for p in extras+includes],'-c',source,'-o',obj],check=True)
         objects.append(obj)

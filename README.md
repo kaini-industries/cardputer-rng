@@ -2,36 +2,34 @@
 
 [![Cardputer ADV firmware](https://github.com/kaini-industries/cardputer-rng/actions/workflows/firmware.yml/badge.svg?branch=main)](https://github.com/kaini-industries/cardputer-rng/actions/workflows/firmware.yml)
 
-Play heads vs. tails, roll one or two dice, or explore a 256-byte random key on a stock [M5Stack Cardputer ADV](https://docs.m5stack.com/en/core/Cardputer-Adv). The app runs on battery using the ESP32-S3 hardware random number generator and the built-in BMI270 motion sensor. No wiring, network connection, or shaking required.
+Generate a 256-byte random key on an [M5Stack Cardputer ADV](https://docs.m5stack.com/en/core/Cardputer-Adv) and print one or two matching pads over the Grove port. Choose **00–49** or **1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ**. Key generation, coin flips and dice work on battery without a printer or network connection.
 
-[v0.5 Launcher BIN](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.5/Cardputer-RNG-ADV-v0.5.bin) · [v0.5 release notes](https://github.com/kaini-industries/cardputer-rng/releases/tag/v0.5) · [Project ZIP (main)](https://github.com/kaini-industries/cardputer-rng/archive/refs/heads/main.zip) · [Install](#install) · [Controls](#controls) · [Build and test](#build-and-test)
+[v0.6 Launcher BIN](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.6/Cardputer-RNG-ADV-v0.6.bin) · [Standalone ZIP](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.6/cardputer-adv-v0.6-firmware.zip) · [Release notes](https://github.com/kaini-industries/cardputer-rng/releases/tag/v0.6) · [Install](#install) · [Grove wiring and printing](#print-a-pad-over-grove) · [Controls](#controls) · [Build and test](#build-and-test)
 
-![A 2–1 win for heads, two sixes totaling 12, and a natural 20 on a single d20](docs/images/adv-games.png)
+![Simulated ADV key screen and print previews for two numeric copies and one alphanumeric copy](docs/images/adv-printer.png)
 
-## What's new in v0.5
+## What's new in v0.6
 
-- **Double dice.** Highlight a die and press **2** to roll a pair. The big number is the total. The two rolls appear underneath. Press **Enter** to reroll the pair.
-- **Best of three.** Open **Flip a Coin** and press **Space**. Call heads or tails, then flip with **Enter**. The first side to score twice wins. Press **Enter** again for the first flip of a rematch.
-- **Gold celebrations.** Matching dice earn **DOUBLES!** A 20 on a single d20 earns **NAT 20!** A pair totaling 20 doesn't count as a natural 20.
+Press **P** on the key screen to preview an indexed numeric or alphanumeric pad. Each slip carries the key's eight-character hex fingerprint. You can send up to two matching copies per key.
 
-[See all 15 simulated screens](docs/images/adv-screens.png), rendered from the 240 × 135 framebuffer with test data.
+Printing has been tested in simulation only. Before connecting a printer, [check the logic levels and wire a separate power supply](#wire-the-printer). Press **T** in print setup to try a test slip without sending key material.
 
 > [!WARNING]
 > **Upgrading from v0.1 or v0.2?** Leave the expansion bus disconnected. The old transistor circuit can exceed the [ESP32-S3 GPIO voltage limit](https://docs.espressif.com/projects/esp-faq/en/latest/hardware-related/hardware-design.html#what-is-the-voltage-tolerance-of-gpios-of-esp-chips). Power off the board and unplug USB before removing any old wiring.
 
 ## Install
 
-This build targets the **Cardputer ADV only**. Back up anything you want to keep on the board before changing firmware. The old CoreS3 build used a different partition layout.
+This build targets the **Cardputer ADV only**. Back up anything you want to keep on the board before changing firmware. The old CoreS3 build used a different partition layout. [SHA-256 checksums](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.6/SHA256SUMS) cover both v0.6 downloads.
 
 ### Keep bmorcelli Launcher
 
-Copy [`Cardputer-RNG-ADV-v0.5.bin`](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.5/Cardputer-RNG-ADV-v0.5.bin) to your SD card. It's the same app as [`firmware.bin`](bin/cardputer-adv/firmware.bin) in this v0.5 checkout. Install it from [Launcher](https://github.com/bmorcelli/Launcher) and leave **Boot to Launcher** enabled. The standalone flash and PlatformIO upload instructions below replace Launcher.
+Copy [`Cardputer-RNG-ADV-v0.6.bin`](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.6/Cardputer-RNG-ADV-v0.6.bin) to your SD card. It's the same app as [`firmware.bin`](bin/cardputer-adv/firmware.bin) in the v0.6 checkout. Install it from [Launcher](https://github.com/bmorcelli/Launcher) and leave **Boot to Launcher** enabled. The standalone flash and PlatformIO upload instructions below replace Launcher.
 
-The included v0.5 app uses **782,352 bytes**, leaving **4,080 bytes free** in a 768 KiB slot. Slot sizes depend on your installed apps. Check the image with `python3 tools/verify_firmware.py --slot-size 0xc0000 bin/cardputer-adv` from the project root. Substitute your slot size in bytes if it differs.
+The included printer build uses **744,816 bytes**, leaving **41,616 bytes free** in a 768 KiB slot. Slot sizes depend on your installed apps. Check the image with `python3 tools/verify_firmware.py --slot-size 0xc0000 bin/cardputer-adv` from the project root. Substitute your slot size in bytes if it differs.
 
 ### Standalone installation
 
-1. Extract [`cardputer-adv-v0.5-firmware.zip`](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.5/cardputer-adv-v0.5-firmware.zip) and open the folder containing `SHA256SUMS` in a terminal. If you're using the project ZIP, open [`bin/cardputer-adv/`](bin/cardputer-adv/) instead. Keep the four images, [manifest](bin/cardputer-adv/manifest.json), and [checksums](bin/cardputer-adv/SHA256SUMS) from the same build together.
+1. Extract [`cardputer-adv-v0.6-firmware.zip`](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.6/cardputer-adv-v0.6-firmware.zip) and open the extracted folder in a terminal, or use [`bin/cardputer-adv/`](bin/cardputer-adv/) in the v0.6 checkout. Keep the four images, manifest and checksums from the same build together.
 2. Connect the ADV with a USB data cable. If it doesn't enter [download mode](https://docs.m5stack.com/en/core/Cardputer-Adv#download-mode), switch it off, hold **G0** while connecting USB, then release G0 once it powers up.
 3. With [esptool 5](https://docs.espressif.com/projects/esptool/en/latest/esp32s3/esptool/basic-commands.html) installed, replace `PORT` with the ADV's serial port and flash the matching image set.
 
@@ -43,6 +41,67 @@ esptool --chip esp32s3 --port PORT write-flash 0x0 bootloader.bin 0x8000 partiti
 On Linux, replace `shasum -a 256` with `sha256sum`. Flashing starts only if all checksums pass. If any check fails, download the package again before flashing. Reset the ADV with G0 released to open the menu.
 
 Prefer PlatformIO? Follow [Build and test](#build-and-test), then run `pio run -e cardputer-adv -t upload` from the project root.
+
+## Print a pad over Grove
+
+### Why the printer needs its own supply
+
+The [Oreilet B0GJDZKYKV](https://www.amazon.com/dp/B0GJDZKYKV) lists **5–9 V DC and 2.5 A working current**. At 5 V that works out to 12.5 W. We recommend a **separate regulated 5 V supply rated for at least 3 A**. Check the voltage, polarity and peak current requirements on your unit before choosing the supply.
+
+The [Cardputer ADV specifications](https://docs.m5stack.com/en/core/Cardputer-Adv) identify a 5 V Grove pin but give **no continuous current rating** for it.
+
+| Current | What the source says |
+| --- | --- |
+| 3 A peak | The [ADV schematic, sheet 1](https://m5stack-doc.oss-cn-shenzhen.aliyuncs.com/1178/Sch_M5CardputerAdv_v1.0_2025_06_20_17_19_58.pdf#page=1) shows the [SY7088 boost converter](https://www.silergy.com/productsview/SY20508DGC) on the 5 V output path. Its [3 A limit applies to the internal switch](https://m5stack.oss-cn-shenzhen.aliyuncs.com/resource/docs/datasheet/core/SY7088-Silergy.pdf#page=3). |
+| 1 A continuous | An [ADV owner asking about the expansion header](https://www.reddit.com/r/CardPuter/comments/1w17f85) reports that M5Stack recommended this limit for the **whole device**. |
+| 300 mA | [Atomic Creations](https://atomiccreations.co/blogs/news/cardputer-gpio-pinout) uses this conservative design limit for Grove peripherals. It is an independent recommendation. |
+
+Supplying 12.5 W from a 3.7 V battery would draw about 3.38 A before conversion losses. Keep the printer on external power even when the ADV is plugged into USB.
+
+### Wire the printer
+
+> [!WARNING]
+> Switch off both devices, disconnect the printer supply and unplug USB before wiring. **Leave the red Grove 5 V wire disconnected.** Use the printer's TTL serial connector. RS-232 voltages can damage the ADV.
+
+![Cardputer ADV Grove white GPIO1 TX to printer TTL RX after checking logic levels, black to shared ground, red and yellow disconnected. A separate regulated 5 V supply connects directly to the printer’s positive and negative POWER terminals.](docs/images/grove-printer-wiring.svg)
+
+The diagram shows electrical connections. Follow the markings on your printer for the physical pin order and polarity. The wire colors below refer to the [ADV Grove cable](https://docs.m5stack.com/en/core/Cardputer-Adv) only.
+
+| From | To |
+| --- | --- |
+| Grove white, GPIO1 (UART1 TX) | Printer **TTL RX** after the logic check below |
+| Grove black, GND | Printer **TTL GND**, shared with supply negative |
+| Grove yellow (GPIO2) and red (5 V) | Leave both disconnected and insulate separately |
+| External supply +5 V | Printer **POWER +** |
+| External supply 0 V | Printer **POWER −** |
+
+Run **both** power leads directly from the supply to the printer. The black Grove wire provides the signal reference. If the printer already connects TTL GND to POWER − internally, no extra ground jumper is needed. Leave the printer's TTL VCC, TX and CTS disconnected.
+
+**Check the RX voltage before connecting GPIO1.** The [ESP32-S3 datasheet, table 5-4](https://documentation.espressif.com/esp32-s3_datasheet_en.pdf#page=65) gives a minimum high output of 2.64 V at 3.3 V under high-impedance load. [Standard TTL](https://www.ti.com/lit/sg/sdyu001ac/sdyu001ac.pdf#page=5) accepts a high at 2.0 V. The [EM5822H specifications](https://en.donnwei.com/?page_id=24880&post_type=products) list TTL but omit RX thresholds and pull-up voltage. Connect directly only after confirming that RX accepts 3.3 V logic and cannot pull GPIO1 above 3.3 V. If conversion is needed, use a one-way level shifter matched to the verified RX ratings.
+
+### Test first
+
+1. Load paper, power the printer and ADV, then choose **Generate Key**. Press and release **P** for **Grove Print**.
+2. Press **B** to cycle 9600, 19200, 38400, 57600 and 115200 baud (8N1). The setting lasts until restart. The [EM5822H specification](https://en.donnwei.com/?page_id=24880&post_type=products) suggests 9600 as a starting point. Check your unit's serial settings.
+3. Tap **T**. The test slip contains fixed samples and the baud rate only. Verify the following lines print clearly without wrapping. Check that you can distinguish `0` from `O` and `1` from `I`. If output is missing or garbled, check power, TTL wiring and baud before sending a pad.
+
+```text
+GROVE TEST  9600  8N1
+001| 00 01 02 03  46 47 48 49
+001| 12345 67890 ABCDE FGHIJ
+021| KLMNO PQRST UVWXY Z
+END TEST
+```
+
+### Print and check the copies
+
+Press **Space** in print setup to choose the format. **1** or **2** sets the copy count. The default is one numeric copy unless you opened setup from the alphanumeric view. Compare the first two rows with the preview. Press and release **Y** alone to send the whole pad. **N** cancels or stops the job. Backtick stops it, clears the key and returns to the menu. Setup expires after 30 seconds of inactivity.
+
+- **Read the slip.** The eight hex characters match the key fingerprint on screen. `N` gives the number of accepted pairs or symbols. The number before `|` is the one-based position of the first item on that row. Numeric rows hold eight pairs. Alphanumeric rows hold twenty symbols in groups of five. The final row can be shorter.
+- **Check delivery.** The [printer code](src/pad_printer.cpp) sends one line at a time with ESC/POS initialization and a paper feed between copies. The connection is transmit-only. “Sent” confirms local UART output only. Check the matching `END` fingerprint, the count, and every row on both slips. Destroy incomplete or mismatched sets and generate a fresh key.
+- **Two attempts per key.** You can send two identical copies together or send one twice. Each copy counts from its first write, even if interrupted or the printer has no paper. The format locks after the first attempt. Test slips don't count. There is no automatic retry. Press **Enter** on the key screen for a fresh key.
+
+Treat the two slips as copies of a single pad. Use each position only once. All views come from the same 256 bytes. Keep the printer, wiring, and paper private. USB export is separate and sends the underlying key, so avoid it for paper-only use. The firmware prints pad material only and does not encode or decode messages.
 
 ## Controls
 
@@ -59,7 +118,8 @@ Use **`;`** to move up and **`.`** to move down. Hold either key to repeat. **En
 | Die picker | Choose d4, d6, d8, d10, d12, d20, or d100. Press **Enter** for one die or **2** for a pair. | Returns to the main menu. |
 | Dice result | **Enter** rerolls the same number and size of dice. **Space** opens the die picker. | Returns to the die picker. Press again for the main menu. |
 | Generate Key | Generation starts immediately. | Cancels generation, clears the partial result, and returns to the menu. |
-| Key display | **Space** changes format. **Comma** and **slash** change pages. **Enter** replaces the result. | Clears the result and returns to the menu. |
+| Key display | **Space** changes format. **Comma** and **slash** change pages. **P** opens print setup. **Enter** replaces the result. | Clears the result and returns to the menu. |
+| Grove Print | **Space** changes format. **1/2** selects copies. **B** changes baud. **T** sends a test. **Y** prints. **N** cancels or stops. | Stops printing, clears the result and returns to the menu. |
 | USB export | Press and release **U** alone, then **Y** alone to confirm. **N** cancels or stops and keeps the result. | Stops the export, clears the result, and returns to the menu. |
 
 ## Reading a result
@@ -72,14 +132,15 @@ The eight hex characters at the top are a short fingerprint, the first four byte
 | Digits | A digit from 0 to 9. Each accepted byte is divided by 25 and rounded down. | 1 |
 | Hex | Two hexadecimal characters per byte, in order. | 2 |
 | Binary | Four groups of eight bits per row, most significant bit first. | 5 |
+| Alphanum | Symbols from `1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ`, grouped in fives. Divide each accepted byte by 7 and round down for the zero-based symbol index. | 1 |
 
-OTP and Digits skip bytes 250–255. Several input values map to each decimal output. **Hex and Binary preserve all 256 bytes.**
+OTP and Digits skip bytes 250–255. Alphanum skips 252–255. This gives every pair five possible input bytes and every alphanumeric symbol seven, avoiding bias for uniformly random input. Counts vary by key. **Hex and Binary preserve all 256 bytes.**
 
 ## USB export
 
 The result stays on the ADV by default. Open a trusted USB serial monitor at 115200 baud with DTR enabled. For example, run `pio device monitor -b 115200`. The port may change after flashing.
 
-Press and release **U**, then press and release **Y** within ten seconds. The app sends the **entire key in all four formats** regardless of the displayed page. The text uses LF line endings, continuous binary digits, and 32 bytes per line of compact hex.
+Press and release **U**, then press and release **Y** within ten seconds. The app sends the **entire key** in the original four USB sections (OTP, Digits, Binary and Hex) regardless of the displayed page. The text uses LF line endings, continuous binary digits, and 32 bytes per line of compact hex.
 
 - Press **N** to stop and keep the result on screen or tap **backtick** to clear it and return to the menu. Stopping cannot recall bytes already sent. Monitor logs and copies on the computer can persist.
 - A reset, disconnect, suspend, USB setup request, or expired prompt cancels confirmation. Retry with a fresh U and Y. A retry after a partial row starts on a new line.
@@ -96,7 +157,7 @@ Press and release **U**, then press and release **Y** within ten seconds. The ap
 
 The app displays a result only after all eight blocks finish. Cancelling, leaving, or regenerating clears the previous key and fingerprint. If the radio controller stops, the app clears the key and halts. The app does not intentionally save results to flash. A system crash dump could contain fragments of data in memory.
 
-**Treat generated keys as experimental.** The 2,048-bit output length describes the size of a result. Physical entropy has not been measured, and the app assigns no entropy estimate to motion.
+**Treat generated keys as experimental.** The 2,048-bit output length describes the size of a result. Physical entropy and statistical independence have not been verified on this device. The app assigns no entropy estimate to motion.
 
 ## Build and test
 
@@ -119,7 +180,7 @@ After changing firmware sources, rebuild with PlatformIO. Run `python tools/veri
 
 ### What has been checked
 
-The [automated tests](test/README) include six C++ host suites and Python checks for firmware packaging and the extended verifier. To repeat the optional extended checks after building, run `python test/extended/check_host.py`. They covered 1,000 simulated play sessions, 28,027 screen comparisons, 4,096 key generations against an independent reference, and USB interruption and retry. The game tests use deliberately balanced inputs.
+The [automated tests](test/README) include seven C++ host suites and Python checks for firmware packaging and the extended verifier. The printer tests check both pad formats, matching copies, the two-copy limit, cancellation, simulated UART failures and keyboard confirmation. To repeat the optional extended checks after building, run `python test/extended/check_host.py`. They covered 1,000 simulated play sessions, 28,027 screen comparisons, 4,096 key generations against an independent reference, and USB interruption and retry. The game tests use deliberately balanced inputs.
 
 The v0.5 simulations check all six ways to finish a best-of-three match, rematches, both celebrations, and pairs at every die size up to `100 + 100`. They also exercise the ADV keyboard driver with simulated key presses. These new game modes still need a physical playtest.
 
@@ -131,7 +192,18 @@ On a Cardputer ADV, a temporary **v0.4** test build fed switch events through th
 - Highlight d6, press **2**, and check the sum. Reroll with **Enter**. Tap **backtick** for the picker, press **Enter** for one die, then tap **backtick** twice to reach the menu.
 - Generate disposable results at rest and in motion. Look for `+IMU`, switch formats, and verify that the fingerprint stays fixed.
 - Try cancelling, regenerating, and leaving the key screen. Check that USB stays quiet until confirmation.
+- Follow the [Grove test](#test-first). With disposable data, compare two numeric slips, check that a third is blocked, then generate a new key for an alphanumeric pair. Stop a job with **N** and verify no further rows start.
 - To compare all four exported formats, close other serial monitors and run `python tools/check_device.py --port PORT` with pyserial installed. Use fresh disposable results only. The checker prints aggregate counts and saves no key data.
+
+## Changes in v0.5
+
+![A 2–1 win for heads, two sixes totaling 12, and a natural 20 on a single d20](docs/images/adv-games.png)
+
+- **Double dice.** Highlight a die and press **2** to roll a pair. The big number is the total. The two rolls appear underneath. Press **Enter** to reroll the pair.
+- **Best of three.** Open **Flip a Coin** and press **Space**. Call heads or tails, then flip with **Enter**. The first side to score twice wins. Press **Enter** again for the first flip of a rematch.
+- **Gold celebrations.** Matching dice earn **DOUBLES!** A 20 on a single d20 earns **NAT 20!** A pair totaling 20 doesn't count as a natural 20.
+
+[See the v0.5 simulated screens](docs/images/adv-screens.png), rendered from the 240 × 135 framebuffer with test data.
 
 ## Changes in v0.4
 

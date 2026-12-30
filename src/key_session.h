@@ -5,6 +5,7 @@
 #include <SHA256.h>
 #include <esp32-hal-bt.h>
 #include <esp_random.h>
+#include <cstdio>
 #include <cstring>
 
 // Generate one block per frame so Back can cancel before the last block.
@@ -59,6 +60,11 @@ public:
     State status() const { return state; }
     const uint8_t* data() const { return state == State::Ready ? bytes : nullptr; }
     const uint8_t* digestPrefix() const { return fingerprint; }
+    using Id = char[9];
+    void formatId(Id& text) const {
+        snprintf(text, sizeof(text), "%02X%02X%02X%02X",
+                 fingerprint[0], fingerprint[1], fingerprint[2], fingerprint[3]);
+    }
     size_t completedBlocks() const { return filled / BLOCK_SIZE; }
     bool usedImu() const { return mixedMotion; }
 

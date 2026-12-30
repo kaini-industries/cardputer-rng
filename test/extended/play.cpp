@@ -143,6 +143,7 @@ void key(int i) {
     auto last=panel;
     burst({nextPg,-nextPg}); compare(last);
     burst({prevPg}); stepFrame(30); burst({-prevPg}); compare(binary);
+    tap(space); assert(panel!=binary && panel!=first);
     tap(space); compare(first);
     burst({u,-u,n,-n,y,-y}); compare(first);
     burst({u,-u,y,n,-n,-y}); compare(first);

@@ -19,6 +19,7 @@ constexpr Format formats[] = {
     {DisplayMode::DIGITS, "DIGITS", 38, false},
     {DisplayMode::HEX_VIEW, "HEX", 13, true},
     {DisplayMode::BINARY, "BINARY", 4, true},
+    {DisplayMode::ALPHANUM, "ALPHANUM", 30, false},
 };
 
 // Reference tokens use the documented ranges and standard formatting.
@@ -38,6 +39,9 @@ std::string token(DisplayMode mode, uint8_t input) {
             return pair;
         case DisplayMode::BINARY:
             return std::bitset<8>(value).to_string();
+        case DisplayMode::ALPHANUM:
+            if (value >= 252) return {};
+            return std::string(1, "1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ"[value / 7]);
     }
     return {};
 }
@@ -71,6 +75,7 @@ void check(const uint8_t* input, size_t length, const Format& format) {
             std::string expected;
             for (size_t col = 0; col < format.columns && next < tokens.size(); ++col) {
                 if (col && format.spaced) expected += ' ';
+                if (col && format.mode == DisplayMode::ALPHANUM && col % 5 == 0) expected += ' ';
                 expected += tokens[next++];
             }
             const auto used = view.row(page * KeyView::ROWS + row, line);

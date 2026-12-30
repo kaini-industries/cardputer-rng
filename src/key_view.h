@@ -3,7 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 
-enum class DisplayMode { OTP, DIGITS, HEX_VIEW, BINARY };
+enum class DisplayMode { OTP, DIGITS, HEX_VIEW, BINARY, ALPHANUM };
 
 // A non-owning view. Each row contains complete tokens, with at most
 // 38 printable characters (13 hex bytes or pairs, 38 digits, 4 binary bytes).
@@ -21,14 +21,15 @@ public:
             case DisplayMode::DIGITS:   return "DIGITS";
             case DisplayMode::HEX_VIEW: return "HEX";
             case DisplayMode::BINARY:   return "BINARY";
+            case DisplayMode::ALPHANUM: return "ALPHANUM";
         }
         return "";
     }
 
     size_t tokenCount() const {
-        if (!decimal()) return length;
+        if (limit() == 256) return length;
         size_t count = 0;
-        for (size_t i = 0; i < length; ++i) count += data[i] < 250;
+        for (size_t i = 0; i < length; ++i) count += data[i] < limit();
         return count;
     }
 
@@ -38,11 +39,13 @@ public:
         return n ? (n + perPage - 1) / perPage : 1;
     }
 
-    // Rows are indexed across the whole view, starting at zero.
-    size_t row(size_t index, Row& line) const {
-        const size_t perRow = columns();
+    // Rows are indexed across the whole view, starting at zero. On paper
+    // leave room for a 1-based position and stay below 32 columns.
+    size_t row(size_t index, Row& line, bool paper = false) const {
+        line[0] = '\0';
+        if (paper && mode != DisplayMode::OTP && mode != DisplayMode::ALPHANUM) return 0;
+        const size_t perRow = paper ? (mode == DisplayMode::OTP ? 8 : 20) : columns();
         if (index > length / perRow) {
-            line[0] = '\0';
             return 0;
         }
         size_t skip = index * perRow;
@@ -50,12 +53,22 @@ public:
         size_t count = 0;
         for (size_t i = 0; i < length && count < perRow; ++i) {
             const uint8_t value = data[i];
-            if (decimal() && value >= 250) continue;
+            if (value >= limit()) continue;
             if (skip) {
                 --skip;
                 continue;
             }
-            if (count && mode != DisplayMode::DIGITS) line[used++] = ' ';
+            if (!count && paper) {
+                const size_t position = index * perRow + 1;
+                line[used++] = char('0' + position / 100);
+                line[used++] = char('0' + position / 10 % 10);
+                line[used++] = char('0' + position % 10);
+                line[used++] = '|';
+                line[used++] = ' ';
+            }
+            if (count && mode != DisplayMode::DIGITS &&
+                (mode != DisplayMode::ALPHANUM || count % 5 == 0)) line[used++] = ' ';
+            if (paper && mode == DisplayMode::OTP && count == 4) line[used++] = ' ';
             used += encode(value, line + used);
             ++count;
         }
@@ -76,7 +89,7 @@ public:
         // Leave room for a complete token (up to eight bits) and final LF.
         while (cursor.next < length && used + 9 <= sizeof(block)) {
             uint8_t value = data[cursor.next++];
-            if (decimal() && value >= 250) continue;
+            if (value >= limit()) continue;
             if (mode == DisplayMode::OTP && !cursor.first) block[used++] = ' ';
             used += encode(value, block + used);
             cursor.first = false;
@@ -88,11 +101,18 @@ public:
     }
 
 private:
-    bool decimal() const { return mode == DisplayMode::DIGITS || mode == DisplayMode::OTP; }
+    // Accept whole, equally sized buckets only. Each pair has 5 possible
+    // input bytes, each digit 25 and each alphanumeric symbol 7.
+    unsigned limit() const {
+        if (mode == DisplayMode::ALPHANUM) return 252;
+        if (mode == DisplayMode::DIGITS || mode == DisplayMode::OTP) return 250;
+        return 256;
+    }
 
     size_t columns() const {
         if (mode == DisplayMode::DIGITS) return 38;
         if (mode == DisplayMode::BINARY) return 4;
+        if (mode == DisplayMode::ALPHANUM) return 30;
         return 13;
     }
 
@@ -105,6 +125,9 @@ private:
                 return 2;
             case DisplayMode::DIGITS:
                 dest[0] = char('0' + value / 25);
+                return 1;
+            case DisplayMode::ALPHANUM:
+                dest[0] = "1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ"[value / 7];
                 return 1;
             case DisplayMode::HEX_VIEW:
                 dest[0] = HEX_DIGITS[value >> 4];

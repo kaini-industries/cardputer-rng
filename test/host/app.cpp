@@ -134,6 +134,9 @@ void testUsbConsent() {
     press('n');
     expectCancelled();
     press('u');
+    press('u');
+    expectCancelled();
+    press('u');
     keys.word = {'y'};
     frames(3);
     keys.word = {'z'}; // Y-up and another press in the same frame.
@@ -214,16 +217,17 @@ void testInterface() {
 
     generateFromMenu();
     checkTitle("OTP", "[,/] 1/2");
-    checkHint("[SPC] View [U] USB [ENT] New [`] Menu");
+    checkHint("[SPC]View [P]Print [U]USB [ENT]New [`]Up");
     const auto firstPage = panel;
     press('/');
     checkTitle("OTP", "[,/] 2/2");
     assert(panel != firstPage);
     press(',');
     assert(panel == firstPage);
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 5; ++i) {
         press(' ');
-        assert((panel == firstPage) == (i == 3));
+        if (i == 3) checkTitle("ALPHANUM", "1/1");
+        assert((panel == firstPage) == (i == 4));
     }
     testUsbConsent();
     checkHint("Sending USB...  [N] Stop  [`] Menu");
@@ -366,6 +370,90 @@ void testInterface() {
     cancel();
 }
 
+void testPrint() {
+    menuScene.menuList.setSelected(0);
+    generateFromMenu();
+    const auto original = panel;
+    const auto draws = fillCount;
+    press('p');
+    checkTitle("GROVE PRINT", "TTL 8N1");
+    checkHint("[Y] Print  [N] Cancel  [`] Menu");
+    const auto options = panel;
+    press('2');
+    assert(panel != options);
+    press('1');
+    assert(panel == options);
+    press(' ');
+    assert(panel != options);
+    press('n');
+    assert(panel == original);
+    press('y');
+    press('p');
+    delay(30000);
+    press('y');
+    assert(panel == original && Serial1.sent.empty() && !Serial1);
+
+    // A test slip carries only fixed samples, preserves both copies, and
+    // lets the user change the baud rate and try again before committing.
+    press('p');
+    press('b');
+    press('t');
+    frames(40);
+    assert(!Serial1 && Serial1.baud == 19200);
+    assert(Serial1.sent.starts_with("\x1b@GROVE TEST  19200  8N1\n"));
+    checkHint("Check test slip  [Y] Print  [N] Cancel");
+    Serial1.sent.clear();
+    press('2');
+    press('y');
+    frames(15);
+    assert(Serial1 && Serial1.sent.find("00-49  N=") != std::string::npos);
+    press('u');
+    press('y');
+    press('\n');
+    press('n');
+    const auto partial = Serial1.sent;
+    frames(300);
+    assert(!Serial1 && Serial1.sent == partial && partial.find("END") == std::string::npos);
+    assert(panel == original && Serial.sent.empty() && fillCount == draws);
+
+    // A fresh prompt cannot change the format or request a second pair.
+    for (int i = 0; i < 4; ++i) press(' ');
+    checkTitle("ALPHANUM", "1/1");
+    press('p');
+    const auto locked = panel;
+    press(' ');
+    press('2');
+    assert(panel == locked);
+    Serial1.sent.clear();
+    press('y');
+    frames(300);
+    const auto last = Serial1.sent;
+    checkTitle("OTP", "[,/] 1/2");
+    assert(last.starts_with(partial) && last.find("END ") != std::string::npos);
+    assert(last.find("\x1b", 1) == std::string::npos && Serial1.baud == 19200);
+    press('p');
+    checkHint("Two-copy limit reached. [ENT] New key");
+    press('y');
+    frames(300);
+    assert(!Serial1 && Serial1.sent == last && Serial.sent.empty() && fillCount == draws);
+
+    // Regenerating resets the budget. Back stops the job and clears the key.
+    press('\n');
+    frames(8);
+    for (int i = 0; i < 4; ++i) press(' ');
+    Serial1.sent.clear();
+    press('p');
+    press('y');
+    frames(12);
+    assert(Serial1 && Serial1.sent.find("1-9 0 A-Z") != std::string::npos);
+    press('`');
+    const auto stopped = Serial1.sent;
+    frames(50);
+    assert(scenes().active() == &menuScene && !Serial1 && Serial1.sent == stopped);
+    assert(Serial.sent.empty() && fillCount == draws + 8);
+    Serial1.sent.clear();
+}
+
 void testCoin() {
     const auto initialReads = hardwareReads;
     press('.');
@@ -464,6 +552,7 @@ void pushRegion(int16_t x, int16_t y, uint16_t w, uint16_t h, const uint16_t* da
 int main() {
     boot();
     testInterface();
+    testPrint();
     testCoin();
     testDiceHints();
     testRadioLoss();

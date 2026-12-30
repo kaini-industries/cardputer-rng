@@ -48,8 +48,10 @@ def main():
     gfx = sorted(p for p in GFX.glob("*.cpp") if p.name != "cardgfx_hal.cpp")
     crypto = [CRYPTO / f"{unit}.cpp" for unit in ("Crypto", "Hash", "SHA256")]
     usb = ROOT / "src/usb_export.cpp"
-    firmware = crypto + gfx + [usb]
+    printer = ROOT / "src/pad_printer.cpp"
+    firmware = crypto + gfx + [usb, printer]
     suites = {"key_session": crypto, "key_view": [], "usb_export": [usb, crypto[0]],
+              "pad_printer": [printer, *crypto],
               "gfx": gfx, "app": firmware}
     with tempfile.TemporaryDirectory(prefix="cardputer-tests-") as tmp:
         objects = {}

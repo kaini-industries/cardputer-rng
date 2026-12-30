@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="582" viewBox="0 0 1080 582"
+     role="img" aria-labelledby="title description">
+  <title id="title">Cardputer ADV Grove to Oreilet printer wiring</title>
+  <desc id="description">White GPIO1 transmits to TTL RX after a logic level check. Black is signal ground.
+    Leave Grove red and yellow disconnected. Connect an external regulated 5 V supply directly to
+    the printer POWER terminals. TTL ground and supply negative share a common reference.
+    Positions are schematic. Verify the labels on the unit.</desc>
+  <style>
+    text { font-family: "Helvetica Neue", Arial, sans-serif; font-size: 21px; fill: #192e41 }
+    .panel { fill: white; stroke: #a8bbca; stroke-width: 2 }
+    .head { fill: #182f46 }
+    .title { font-size: 25px; font-weight: bold; fill: white }
+    .section { font-size: 17px; letter-spacing: 1.5px; font-weight: bold; fill: #526579 }
+    .pin { font-weight: bold }
+    .note { fill: #475f73; font-size: 18px }
+    .signal { fill: #006b68 }
+    .power { fill: #b2351f }
+    .line { fill: none; stroke-width: 5; stroke-linejoin: round }
+    .end { fill: white; stroke-width: 4 }
+    .icon { fill: none; stroke: white; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round }
+  </style>
+
+  <rect width="1080" height="582" fill="#f3f7fa"/>
+  <rect class="panel" x="24" y="22" width="324" height="298" rx="13"/>
+  <rect class="panel" x="24" y="348" width="324" height="212" rx="13"/>
+  <rect class="panel" x="732" y="22" width="324" height="538" rx="13"/>
+
+  <!-- Device names -->
+  <path class="head" d="M24 82V35a13 13 0 0 1 13-13h298a13 13 0 0 1 13 13v47Z
+                        M24 408v-47a13 13 0 0 1 13-13h298a13 13 0 0 1 13 13v47Z
+                        M732 82V35a13 13 0 0 1 13-13h298a13 13 0 0 1 13 13v47Z"/>
+  <g class="icon">
+    <rect x="46" y="39" width="37" height="26" rx="3"/>
+    <path d="M52 45h12v6H52zM52 57h2m5 0h2m5 0h2m5 0h4"/>
+    <path d="M757 61h-3V45h32v16h-3M760 45v-9h20v9M760 56h20v12h-20zM779 51h2"/>
+    <path d="M54 363v9m14-9v9m-19 0h24v4a12 12 0 0 1-24 0zM61 388v5"/>
+  </g>
+  <text class="title" x="98" y="61">Cardputer ADV</text>
+  <text class="title" x="803" y="61">Oreilet printer</text>
+  <text class="title" x="92" y="387">External supply</text>
+
+  <!-- Grove connections. The two unused conductors terminate on the left. -->
+  <text class="section" x="49" y="112">GROVE  /  HY2.0-4P</text>
+  <g stroke="#8499aa" stroke-width="1.6">
+    <circle cx="59" cy="148" r="9" fill="white"/>
+    <circle cx="59" cy="199" r="9" fill="#17212b" stroke="#17212b"/>
+    <circle cx="59" cy="254" r="9" fill="#d64a38" stroke="#b2351f"/>
+    <circle cx="59" cy="290" r="9" fill="#ffcd42" stroke="#c58b08"/>
+  </g>
+  <text x="81" y="155">White</text>
+  <text x="81" y="206">Black</text>
+  <text class="pin signal" x="325" y="155" text-anchor="end">GPIO1 / TX</text>
+  <text class="pin" x="325" y="206" text-anchor="end">GND</text>
+  <path d="M48 228H324M756 228h276M756 331h276" stroke="#d5dfe6" stroke-width="2"/>
+  <text class="note" x="81" y="260">Red · 5 V</text>
+  <text class="note" x="81" y="296">Yellow · GPIO2</text>
+  <path d="M210 248h7v46h-7" fill="none" stroke="#8296a8" stroke-width="2"/>
+  <text class="note" x="231" y="267">Leave both</text>
+  <text class="note" x="231" y="290">unwired</text>
+
+  <!-- Printer connectors are grouped by function, not physical pin order. -->
+  <text class="section" x="758" y="112">TTL SERIAL</text>
+  <text class="pin signal" x="758" y="155">RX</text>
+  <text class="pin" x="758" y="206">GND</text>
+  <text class="note" x="758" y="260">Leave VCC, TX and CTS open.</text>
+  <text class="note" x="758" y="296">Do not use RS-232.</text>
+  <text class="section" x="758" y="387">POWER INPUT</text>
+  <text class="note" x="758" y="434">Check terminal polarity.</text>
+  <text class="pin" x="758" y="481">−  Negative</text>
+  <text class="pin power" x="758" y="535">+  Positive</text>
+
+  <!-- Both power conductors run directly to the printer. -->
+  <text class="note" x="49" y="438">Regulated 5 V DC, 3 A or more</text>
+  <text x="49" y="481">Negative</text>
+  <text class="pin" x="325" y="481" text-anchor="end">0 V  −</text>
+  <text x="49" y="535">Positive</text>
+  <text class="pin power" x="325" y="535" text-anchor="end">+5 V</text>
+  <path class="line" d="M348 148H707" stroke="#007b78"/>
+  <path d="M703 137l22 11-22 11Z" fill="#007b78"/>
+  <path class="line" d="M348 199H732M348 474H732M672 199V474" stroke="#283d51"/>
+  <path class="line" d="M348 528H732" stroke="#c5402b"/>
+  <g class="end">
+    <g stroke="#007b78"><circle cx="348" cy="148" r="7"/><circle cx="732" cy="148" r="7"/></g>
+    <g stroke="#283d51">
+      <circle cx="348" cy="199" r="7"/><circle cx="732" cy="199" r="7"/>
+      <circle cx="348" cy="474" r="7"/><circle cx="732" cy="474" r="7"/>
+    </g>
+    <g stroke="#c5402b"><circle cx="348" cy="528" r="7"/><circle cx="732" cy="528" r="7"/></g>
+  </g>
+  <g fill="#283d51"><circle cx="672" cy="199" r="8"/><circle cx="672" cy="474" r="8"/></g>
+  <g text-anchor="middle">
+    <text class="pin signal" x="540" y="103">3.3 V UART</text>
+    <text class="note" x="540" y="129">Verify RX compatibility first</text>
+    <text class="note" x="510" y="185">Signal ground</text>
+    <text class="pin" x="510" y="308">Shared ground</text>
+    <text class="note" x="510" y="336">The printer may already</text>
+    <text class="note" x="510" y="359">join the two grounds</text>
+    <text class="note" x="510" y="382">internally.</text>
+    <text class="note" x="510" y="459">Power return</text>
+    <text class="pin power" x="540" y="514">+5 V DC</text>
+  </g>
+</svg>

@@ -1,4 +1,5 @@
 #include "keyboard_fixture.h"
+#include <algorithm>
 
 namespace {
 void testStartup() {
@@ -269,6 +270,62 @@ void testConsent() {
     loop();
 }
 
+void testPrintConsent() {
+    constexpr int p = 52, two = 11;
+    auto generate = [] {
+        assert(scenes().active() == &menuScene && menuScene.menuList.selected() == 0);
+        expectNoSend({enter, -enter});
+        for (int i = 0; i < 7; ++i) loop();
+        assert(scenes().active() == &rngScene && Serial1.sent.empty());
+    };
+    auto reject = [&](std::initializer_list<int> events) {
+        generate();
+        expectNoSend(events);
+        for (int i = 0; i < 10; ++i) loop();
+        assert(Serial1.sent.empty() && Serial.sent.empty());
+        if (scenes().active() == &rngScene) expectNoSend({backtick, -backtick});
+    };
+
+    // One switch per frame. Y can appear to be the only key down while
+    // the second switch of a chord is still waiting in the FIFO.
+    reject({p, y, -p, -y});
+    reject({p, -p, n, -n, y, -y});
+    reject({p, -p, y, n, -n, -y});
+    reject({p, -p, y, backtick, -y, -backtick});
+    for (int mod : {fn, ctrl, shift, opt, alt}) {
+        reject({p, mod, -mod, -p, y, -y});
+        reject({p, -p, y, mod, -mod, -y});
+    }
+
+    generate();
+    enqueue({p, -p, y, -y});
+    for (int i = 0; i < 3; ++i) loop();
+    M5Cardputer.BtnA.pressed = true; // G0 on the confirmation release frame.
+    loop();
+    M5Cardputer.BtnA.pressed = false;
+    loop();
+    assert(scenes().active() == &menuScene && Serial1.sent.empty() && Serial.sent.empty());
+
+    generate();
+    expectNoSend({p, -p, space, -space, two, -two});
+    enqueue({y});
+    for (int i = 0; i < 10; ++i) loop();
+    assert(M5Cardputer.Keyboard.isKeyPressed('y') && Serial1.sent.empty());
+    expectNoSend({-y});
+    for (int i = 0; i < 300; ++i) loop();
+    // Each fixture traverses every byte once, giving seven of each symbol.
+    const auto bytes = Serial1.sent.size();
+    const auto half = bytes / 2;
+    assert(half >= 252 && bytes % 2 == 0 && Serial.sent.empty());
+    assert(Serial1.sent.compare(0, half, Serial1.sent, half, half) == 0);
+    assert(std::count(Serial1.sent.begin(), Serial1.sent.end(), 'Z') >= 14);
+    for (int i = 0; i < 30; ++i) loop();
+    assert(Serial1.sent.size() == bytes && Serial.sent.empty());
+    expectNoSend({backtick, -backtick});
+    assert(scenes().active() == &menuScene);
+    Serial1.sent.clear();
+}
+
 void testKeyboardBack() {
     menuScene.menuList.setSelected(1);
     expectNoSend({enter, -enter, enter, -enter});
@@ -343,6 +400,7 @@ int main() {
     testQueueBoundary();
     testGameShortcuts();
     testConsent();
+    testPrintConsent();
     testKeyboardBack();
     CardGFX::shutdown();
     std::puts("ADV keyboard checks passed");
