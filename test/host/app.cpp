@@ -7,10 +7,14 @@
 #include <array>
 #include <cassert>
 #include <string>
+#include <vector>
 
 namespace {
-std::array<uint16_t, SCREEN_W * SCREEN_H> panel{};
+using Panel = std::array<uint16_t, SCREEN_W * SCREEN_H>;
+Panel panel{};
 bool panelAvailable = true;
+unsigned transfers = 0;
+Rect lastTransfer;
 
 void frames(int count) {
     while (count--) loop();
@@ -95,15 +99,248 @@ void checkHint(const char* text) {
                           panel.begin() + (UI::FOOT + row) * SCREEN_W));
 }
 
-void generateFromMenu() {
+void generateKey() {
     const auto previous = fillCount;
     const auto bytes = fillBytes;
     press('\n');
     // The press enters the scene, then the release frame supplies block one.
-    assert(scenes().active() == &rngScene && fillCount == previous + 1);
+    assert(scenes().active() == &rngScene && scenes().depth() == 2 && fillCount == previous + 1);
     frames(7);
     assert(fillCount == previous + 8 && fillBytes == bytes + KeySession::SIZE);
     assert(Serial.sent.empty());
+}
+
+constexpr int accel = m5::IMU_Class::sensor_mask_accel;
+constexpr int gyro = m5::IMU_Class::sensor_mask_gyro;
+constexpr int both = accel | gyro;
+
+// Check rendered glyphs without depending on the scenery behind them.
+void checkText(int x, int y, const char* text, uint16_t ink) {
+    Canvas label;
+    assert(label.create(label.textWidth(text), FONT_CHAR_H));
+    label.fill(0);
+    label.drawText(0, 0, text, ink);
+    for (int row = 0; row < label.height(); ++row)
+        for (int col = 0; col < label.width(); ++col)
+            assert((panel[(y + row) * SCREEN_W + x + col] == ink) ==
+                   (label.getPixel(col, row) == ink));
+}
+
+void checkActivity(int active) {
+    for (int axis : {accel, gyro}) {
+        const bool live = active & axis;
+        const auto color = axis == accel ? theme().accent : theme().success;
+        const int x = axis == accel ? 16 : 199;
+        if (!M5.Imu.enabled) checkText(x + 3, 31, "OFF", theme().fgSecondary);
+        else checkText(x, 31, live ? "LIVE" : "IDLE", live ? color : theme().fgSecondary);
+    }
+}
+
+// Only count normal watch frames here. Navigation can repaint the full panel.
+unsigned watch(int count, int mask = 0) {
+    const auto start = transfers;
+    M5.Imu.mask = mask;
+    while (count--) {
+        const auto updates = M5.Imu.updates, reads = M5.Imu.reads;
+        const auto before = transfers;
+        const auto time = millis();
+        loop();
+        assert(millis() - time == FRAME_TIME_MS);
+        assert(M5.Imu.updates == updates + M5.Imu.enabled);
+        assert(M5.Imu.reads == reads + (M5.Imu.enabled && (mask & both)));
+        if (transfers != before) {
+            assert(transfers == before + 1);
+            assert(lastTransfer.x == 0 && lastTransfer.y == 20 &&
+                   lastTransfer.w == 240 && lastTransfer.h == 56);
+        }
+    }
+    M5.Imu.mask = 0;
+    return transfers - start;
+}
+
+void checkSun(const Panel& idle, int mask, bool echo = false) {
+    int stripes = 0;
+    for (int y = 24; y <= 74; y += 5) {
+        const auto* stripe = panel.data() + y * SCREEN_W;
+        const auto* background = idle.data() + y * SCREEN_W;
+        const int lit = (stripe[117] != background[117] ? accel : 0) |
+                        (stripe[121] != background[121] ? gyro : 0);
+        if (lit) {
+            assert(lit == mask);
+            if (lit & accel) assert((stripe[117] == theme().accent) == !echo);
+            if (lit & gyro) assert((stripe[121] == theme().success) == !echo);
+            ++stripes;
+        }
+        for (int x : {119, 120})
+            assert((stripe[x] == theme().fgPrimary) == (lit == both && !echo));
+    }
+    assert(stripes == (mask != 0));
+}
+
+void testSources() {
+    const auto menu = panel;
+    checkHint("[; .] Move  [ENT] Select  [E] Sources");
+    auto& keys = M5Cardputer.Keyboard.state;
+    keys.word = {'e'};
+    press('\n'); // Simultaneous E and Enter must not trigger either action.
+    assert(scenes().active() == &menuScene && panel == menu);
+    keys.hid_keys = {0x29}; // Back and E in one scan.
+    press('e');
+    assert(scenes().active() == &menuScene && panel == menu);
+    press('E');
+    assert(scenes().active() == &sourcesScene && scenes().depth() == 2);
+    checkTitle("ENTROPY SOURCES", "");
+    checkHint("[ENT] Generate  [SPC] Still  [`] Menu");
+    checkText(19, 20, "ACCEL", theme().fgPrimary);
+    checkText(205, 20, "GYRO", theme().fgPrimary);
+    checkText(12, 110, "IMU reports  /  Key bytes on request", theme().fgSecondary);
+    checkActivity(0);
+    const auto idle = panel;
+    keys.word = {'E'};
+    press('\n');
+    assert(scenes().active() == &sourcesScene && panel == idle);
+    keys.word = {'e', '`'};
+    press('\n');
+    assert(scenes().active() == &menuScene && panel == menu);
+
+    // Split the paired report across polls. The four masks exercise independent
+    // arrivals, the white join, two fading echoes and six empty intervals.
+    for (int mask : {0, accel, gyro, both}) {
+        press('e'); // Samples t=0 and t=33 ms.
+        watch(1, mask & accel);
+        watch(1, mask & gyro);
+        watch(3, 4); // Unrelated sensor flags through t=198 ms.
+        assert(panel == idle);
+        watch(6); // In flight at t=396 ms.
+        checkActivity(mask);
+        checkSun(idle, 0);
+        const auto flying = panel;
+        watch(6);
+        assert((panel != flying) == (mask != 0));
+        watch(9); // At the sun at t=891 ms.
+        checkSun(idle, mask);
+        for (int echo = 0; echo < 2; ++echo) {
+            const auto previous = panel;
+            watch(6);
+            checkActivity(mask);
+            checkSun(idle, mask, true);
+            assert((panel != previous) == (mask != 0));
+        }
+        watch(6);
+        assert(panel == idle && watch(30) == 0);
+        cancel();
+    }
+
+    // Identical flags and timing must produce identical pixels on every frame.
+    auto stream = [](m5::imu_data_t sample) {
+        M5.Imu.data = sample;
+        press('e');
+        watch(10, both);
+        std::vector<Panel> replay(60);
+        const auto start = transfers;
+        for (auto& frame : replay) {
+            watch(1, both);
+            frame = panel;
+        }
+        assert(transfers - start >= 28 && transfers - start <= 31);
+        cancel();
+        return replay;
+    };
+    const auto stationary = stream({});
+    clockMs = UINT32_MAX - 1000; // Wrap during the second animation.
+    const auto moving = stream({{1, 2, 3}, {-10, 20, -30}});
+    assert(stationary == moving);
+
+    press('e');
+    assert(panel == idle);
+    watch(30, both);
+    checkActivity(both);
+    M5.Imu.enabled = false;
+    watch(1, both);
+    checkActivity(0);
+    checkSun(idle, 0);
+    assert(watch(30, both) == 0);
+    M5.Imu.enabled = true;
+    watch(1);
+    assert(panel == idle);
+
+    press(' ');
+    checkHint("[ENT] Generate [SPC] Animate [`] Menu");
+    watch(10, accel);
+    checkActivity(accel);
+    assert(watch(60, accel) == 0);
+    checkSun(idle, 0);
+    watch(10, gyro);
+    checkActivity(both);
+    watch(40, gyro);
+    checkActivity(gyro);
+    assert(watch(60, gyro) == 0);
+    watch(50);
+    checkActivity(0);
+    assert(watch(30) == 0);
+    press('u');
+    press('p');
+    press('y');
+    assert(!hardwareReads && !fillCount && !fillBytes);
+    assert(Serial.sent.empty() && !Serial.flushes && Serial1.sent.empty() && !Serial1);
+    cancel();
+    press('e');
+    assert(panel == idle); // Re-entry restores animation, even after Still.
+    cancel();
+}
+
+void testSourcesGeneration() {
+    const auto menu = panel;
+    const auto before = fillCount;
+    press('e');
+    press('\n');
+    checkHint("[`] Cancel");
+    frames(6);
+    assert(scenes().active() == &rngScene && scenes().depth() == 2 && fillCount == before + 7);
+    cancel(); // Back on tick eight must go straight to the menu.
+    assert(fillCount == before + 7 && panel == menu && scenes().depth() == 1);
+
+    // Replay the same hardware bytes and IMU sample on the menu and in Still.
+    // The sample must survive leaving Sources and disabling the sensor.
+    const auto offset = fillBytes;
+    M5.Imu.data = {{1, 2, 3}, {4, 5, 6}};
+    M5.Imu.mask = both;
+    loop();
+    M5.Imu.mask = 0;
+    generateKey();
+    checkTitle("OTP +IMU", "[,/] 1/2");
+    press(' ');
+    press(' '); // Compare all 256 bytes across both hex pages.
+    checkTitle("HEX +IMU", "[,/] 1/2");
+    const auto first = panel;
+    press('/');
+    const auto second = panel;
+    cancel();
+
+    fillBytes = offset;
+    for (int choice = 0; choice < 3; ++choice) {
+        if (choice) press('.');
+        const auto selected = panel;
+        press('e');
+        press(' ');
+        if (!choice) watch(1, both);
+        press('`');
+        assert(scenes().active() == &menuScene && panel == selected);
+    }
+    const auto diceMenu = panel;
+    M5.Imu.enabled = false;
+    press('e');
+    checkActivity(0);
+    generateKey();
+    checkTitle("OTP +IMU", "[,/] 1/2");
+    press(' ');
+    press(' ');
+    assert(panel == first); // Includes fingerprint and +IMU.
+    press('/');
+    assert(panel == second);
+    cancel();
+    assert(scenes().active() == &menuScene && panel == diceMenu && scenes().depth() == 1);
+    M5.Imu.enabled = true;
 }
 
 // With IMU disabled, the fixture supplies a known byte stream. Compare
@@ -259,7 +496,7 @@ void testInterface() {
     assert(fillCount == 7 && fillBytes == 7 * KeySession::BLOCK_SIZE);
     assert(scenes().active() == &menuScene && panel == menu && Serial.sent.empty());
 
-    generateFromMenu();
+    generateKey();
     checkTitle("OTP", "[,/] 1/2");
     checkKeyRows(DisplayMode::OTP);
     checkHint("[SPC]View [P]Print [U]USB [ENT]New [`]Up");
@@ -377,7 +614,7 @@ void testInterface() {
 
     // A slow monitor owns the first packet across frames. Input and the IMU
     // must keep running. G0 stops the transfer even as the host becomes ready.
-    generateFromMenu();
+    generateKey();
     press('u');
     const auto before = millis();
     const auto polls = M5.Imu.updates;
@@ -399,7 +636,7 @@ void testInterface() {
     M5.Imu.mask = m5::IMU_Class::sensor_mask_gyro;
     loop(); // Include a fresh menu sample even if later updates are empty.
     M5.Imu.mask = 0;
-    generateFromMenu();
+    generateKey();
     checkTitle("OTP +IMU", "[,/] 1/2");
     press('u');
     cdc.onPoll = [] { if (!Serial.sent.empty()) cdc.busy = true; };
@@ -409,7 +646,7 @@ void testInterface() {
     cdc = {};
     Serial.sent.clear();
     cancel();
-    generateFromMenu();
+    generateKey();
     checkTitle("OTP", "[,/] 1/2");
     press('u');
     press('y');
@@ -419,7 +656,7 @@ void testInterface() {
 
 void testPrint() {
     menuScene.menuList.setSelected(0);
-    generateFromMenu();
+    generateKey();
     const auto original = panel;
     const auto draws = fillCount;
     press('p');
@@ -591,6 +828,8 @@ bool init(uint8_t, uint8_t) { return panelAvailable; }
 void clear(uint16_t color) { panel.fill(color); }
 void pushRegion(int16_t x, int16_t y, uint16_t w, uint16_t h, const uint16_t* data) {
     assert(x >= 0 && y >= 0 && x + w <= SCREEN_W && y + h <= SCREEN_H);
+    ++transfers;
+    lastTransfer = {x, y, w, h};
     for (int i = 0; i < h; ++i)
         std::copy_n(data + i * w, w, panel.begin() + (y + i) * SCREEN_W + x);
 }
@@ -598,7 +837,9 @@ void pushRegion(int16_t x, int16_t y, uint16_t w, uint16_t h, const uint16_t* da
 
 int main() {
     boot();
+    testSources();
     testInterface();
+    testSourcesGeneration();
     testPrint();
     testCoin();
     testDiceHints();

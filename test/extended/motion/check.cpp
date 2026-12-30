@@ -92,11 +92,13 @@ int main(){
     auto out=M5.Imu.getImuData();
     if(expected&1) assert(out.accel.x==1 && out.accel.y==2 && out.accel.z==3);
     if(expected&2) assert(out.gyro.x==-250 && out.gyro.y==-500 && out.gyro.z==-750);
-    k.pollImu();
+    auto report=k.pollImu();
+    assert(report.enabled && report.accel==bool(expected&1) && report.gyro==bool(expected&2));
     complete(k,expected&3);
     failed=true;
     assert(!M5.Imu.update());
-    k.pollImu();
+    report=k.pollImu();
+    assert(report.enabled && !report.accel && !report.gyro);
     complete(k,false);
     failed=false;
  }

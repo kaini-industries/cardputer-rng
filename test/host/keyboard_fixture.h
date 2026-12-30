@@ -17,12 +17,15 @@ bool init(uint8_t, uint8_t) {
     return true;
 }
 void clear(uint16_t) {}
-void pushRegion(int16_t, int16_t, uint16_t, uint16_t, const uint16_t*) {}
+unsigned skyTransfers = 0;
+void pushRegion(int16_t, int16_t y, uint16_t w, uint16_t h, const uint16_t*) {
+    if (y == 20 && w == SCREEN_W && h == 56) ++skyTransfers;
+}
 }
 
 namespace {
 // TCA8418 matrix positions, positive for down and negative for up.
-constexpr int enter = 67, u = 36, y = 32, n = 44;
+constexpr int enter = 67, e = 16, u = 36, y = 32, n = 44;
 constexpr int fn = 3, ctrl = 4, shift = 7, opt = 8, alt = 14;
 constexpr int period = 58, a = 13, space = 68, backtick = 1;
 

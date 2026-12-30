@@ -11,6 +11,7 @@
 #include "dice_scene.h"
 #include "menu_scene.h"
 #include "boot_scene.h"
+#include "sources_scene.h"
 
 #if defined(ARDUINO_ARCH_ESP32)
 // The linker keeps this symbol so the verifier can identify the build inputs.
@@ -23,6 +24,7 @@ RNGScene rngScene;
 CoinScene coinScene;
 DiceScene diceScene;
 MenuScene menuScene;
+SourcesScene sourcesScene(rngScene);
 BootScene bootScene(menuScene);
 bool running = false;
 
@@ -56,10 +58,12 @@ void setup() {
     coinScene.setup();
     diceScene.setup();
     menuScene.setup();
+    sourcesScene.setup();
     auto& scenes = CardGFX::scenes();
     if (!scenes.registerScene(&rngScene) || !scenes.registerScene(&coinScene) ||
         !scenes.registerScene(&diceScene) || !scenes.registerScene(&menuScene) ||
-        !scenes.push(&bootScene)) return stopWithError("Menu init failed");
+        !scenes.registerScene(&sourcesScene) || !scenes.push(&bootScene))
+        return stopWithError("Menu init failed");
     running = true;
 }
 
@@ -69,6 +73,7 @@ void loop() {
         return;
     }
     if (!btStarted()) return stopWithError("RNG radio stopped");
-    rngScene.pollImu();
+    const auto report = rngScene.pollImu();
+    if (CardGFX::scenes().active() == &sourcesScene) sourcesScene.observe(report);
     CardGFX::tick();
 }

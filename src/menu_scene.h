@@ -68,7 +68,9 @@ public:
         menuList.addItem("FLIP A COIN");
         menuList.addItem("ROLL DICE");
         menuList.setOnSelect([](uint8_t index, const char*) {
-            if (CardGFX::input().isBackActive()) return;
+            // The focused list receives Enter before the scene sees E.
+            const auto& keys = CardGFX::input();
+            if (keys.isBackActive() || keys.isKeyDown('e') || keys.isKeyDown('E')) return;
             switch (index) {
                 case 0: CardGFX::scenes().pushByName("rng"); break;
                 case 1: CardGFX::scenes().pushByName("coin", Transition::SlideLeft); break;
@@ -77,7 +79,15 @@ public:
         });
         addWidget(&menuList, true);
 
-        hintLabel.setText("[;] Up  [.] Down  [ENT] Select");
+        hintLabel.setText("[; .] Move  [ENT] Select  [E] Sources");
         addWidget(&hintLabel);
+    }
+
+    bool onInput(const InputEvent& event) override {
+        if (!event.isDown() || (event.key != 'e' && event.key != 'E')) return false;
+        const auto& keys = CardGFX::input();
+        if (!keys.isBackActive() && !keys.isKeyDown(Key::ENTER))
+            CardGFX::scenes().pushByName("sources");
+        return true;
     }
 };

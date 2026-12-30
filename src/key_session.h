@@ -7,6 +7,7 @@
 #include <esp_random.h>
 #include <cstdio>
 #include <cstring>
+#include "imu_report.h"
 
 // Generate one block per frame so Back can cancel before the last block.
 // Never expose a partial result or continue if the RF source is unavailable.
@@ -25,11 +26,12 @@ public:
 
     // Run in every scene, as in the original ADV app. The driver reports
     // accelerometer and gyro updates independently. Never reuse a stale axis.
-    void pollImu() {
-        if (!M5.Imu.isEnabled()) return;
+    ImuReport pollImu() {
+        if (!M5.Imu.isEnabled()) return {};
         using IMU = m5::IMU_Class;
         const uint8_t mask = M5.Imu.update() & (IMU::sensor_mask_accel | IMU::sensor_mask_gyro);
-        if (!mask) return;
+        const ImuReport report{true, bool(mask & IMU::sensor_mask_accel), bool(mask & IMU::sensor_mask_gyro)};
+        if (!mask) return report;
         const auto& sample = M5.Imu.getImuData();
         motion.update(&mask, sizeof(mask));
         auto add = [this](const auto& axes) {
@@ -37,9 +39,10 @@ public:
             motion.update(&axes.y, sizeof(axes.y));
             motion.update(&axes.z, sizeof(axes.z));
         };
-        if (mask & IMU::sensor_mask_accel) add(sample.accel);
-        if (mask & IMU::sensor_mask_gyro) add(sample.gyro);
+        if (report.accel) add(sample.accel);
+        if (report.gyro) add(sample.gyro);
         pendingMotion = true;
+        return report;
     }
 
     void start() {

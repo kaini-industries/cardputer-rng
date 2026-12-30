@@ -11,7 +11,7 @@ class RNGScene : public CardGFX::Scene {
 public:
     RNGScene() : Scene("rng") {}
 
-    void pollImu() { session.pollImu(); }
+    ImuReport pollImu() { return session.pollImu(); }
 
     void setup() {
         addWidget(&topBar);

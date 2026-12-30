@@ -1,0 +1,35 @@
+# Night Relay
+
+From any menu choice, tap **E** to open **Entropy Sources**. Leave it open to watch the sky, press **Space** for a still view with live status labels, or press **Enter** to generate a key. Backtick returns to the same menu choice. Opening Sources again starts with an empty sky and animation enabled.
+
+![The two streams meet at the sun, separate, pause in still mode, fade during a quiet interval and resume.](images/entropy-sources.gif)
+
+This loop shows the CardGFX framebuffer at 3× with simulated inputs. The [original motion study](images/entropy-sources-concept.gif) shows the design before implementation.
+
+## Reading the sky
+
+| What you see | What happened |
+| --- | --- |
+| A mint slash from the left tower | The accelerometer reported at least once in the interval. |
+| Two pink dots from the right tower | The gyroscope reported at least once in the interval. |
+| A white line joining the two halves of a stripe | Both sources reported in the same 200 ms interval. The reports can arrive on different polls. |
+| A gap on one side | That source supplied no fresh report in that interval. Earlier marks finish their flight and fade. |
+
+Each mark reaches the sun in 600 ms. The receiving stripe steps down every 200 ms and wraps after eleven stripes. The newest arrival leaves two fading echoes. A source shows **LIVE** if it reported in any of the last six completed intervals. Otherwise it shows **IDLE**. **OFF** means the inertial measurement unit (IMU) is disabled. That clears both trails immediately.
+
+A stationary board can supply fresh reports. The lights show report activity without estimating entropy or key strength. There is no need to wait for a particular pattern. The [key generator](../src/key_session.h) draws eight 32-byte hardware blocks on request. The existing generation screen counts completed bytes and the result’s `+IMU` label indicates whether any sensor input contributed.
+
+## Firmware
+
+- [The main loop](../src/main.cpp) polls the IMU once per enabled frame. Only three [flags](../src/imu_report.h) reach the active Sources scene. The renderer never receives readings, digest data, key bytes or fingerprints. Animation makes no random draws.
+- [RelayHistory](../src/sources_scene.h) combines the fresh flags within each 200 ms window. It stores six completed windows, ages skipped intervals as empty and handles millisecond clock wrap. Leaving clears only the display history. Pending IMU input remains available to the next key request.
+- [The artwork](../src/relay_art.h) uses fixed paths, the existing skyline and one RGB565 framebuffer. Motion repaints rows 20–75 in a single 26,880-byte transfer at up to three animation steps per window. Once trails expire or still mode settles, the screen only needs updates when status or controls change.
+- [The menu](../src/menu_scene.h) retains all three original choices. Enter from Sources replaces that scene with generation, so cancelling and leaving the result both return directly to the menu. Release E before pressing Enter. The ADV delivers one switch event per frame, so Enter arriving first selects the highlighted menu item immediately.
+
+## Verification
+
+The [automated tests](../test/README) cover timing, skipped intervals, all report combinations, menu restoration, cancellation, still mode, shutdown and deterministic generation. Replaying the same timing and report flags with different sensor readings produces identical display frames. Across 132 frames of the original motion study, the renderer matched all 4,276,800 RGB565 pixels at the corresponding animation phases.
+
+A temporary test build on a USB-powered Cardputer ADV passed 61 checks. It injected switch events into the ADV keyboard driver, used the real IMU and display, and checked framebuffer pixels on the board. Both labels stayed live across 240 measured frames in 8.16 seconds. There were 122 sky transfers, averaging 5.56 ms each. The following 65 steady frames in still mode required zero transfers. The test also covered repeated entry and exit, cancellation and a disposable key. No key data was sent to the host.
+
+Physical key feel, readability in ambient light and battery life still need a hands-on check. See the [board checklist](../README.md#try-it-on-the-board).

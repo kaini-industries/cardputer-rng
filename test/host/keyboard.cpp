@@ -338,6 +338,78 @@ void testPrintConsent() {
     Serial1.sent.clear();
 }
 
+void testSources() {
+    const auto fills = fillCount;
+    const auto reads = hardwareReads;
+    assert(menuScene.menuList.itemCount() == 3 && menuScene.menuList.selected() == 0);
+    for (int choice = 0; choice < 3; ++choice) {
+        if (choice) expectNoSend({period, -period});
+        // Enter arrives one frame after E. It must not start generation
+        // even if E is released first and Enter remains held.
+        enqueue({e, enter, -e});
+        for (int i = 0; i < 20; ++i) loop();
+        assert(scenes().active() == &sourcesScene && scenes().depth() == 2);
+        expectNoSend({-enter, fn, backtick, -backtick, e, -e, -fn});
+        assert(scenes().active() == &menuScene && scenes().depth() == 1);
+        assert(menuScene.menuList.selected() == choice);
+    }
+
+    // Leave Sources with E still held. The newly focused list must
+    // ignore Enter, even if Shift came up and the original key was 'E'.
+    enqueue({shift, e});
+    loop();
+    loop();
+    assert(scenes().active() == &sourcesScene && input().isKeyDown('E'));
+    expectNoSend({-shift, backtick, -backtick, enter, -enter, -e});
+    assert(scenes().active() == &menuScene);
+    expectNoSend({e, enter, -e, backtick, -backtick, e, -e, -enter});
+    assert(scenes().active() == &menuScene);
+
+    // G0 takes priority over Enter and blocks queued E until the FIFO drains.
+    expectNoSend({e, -e});
+    enqueue({enter, -enter, e, -e, enter, -enter});
+    M5Cardputer.BtnA.pressed = true;
+    for (int frame = 0; frame < 6; ++frame) {
+        loop();
+        M5Cardputer.BtnA.pressed = false;
+        assert(scenes().active() == &menuScene);
+    }
+    assert(M5Cardputer.In_I2C.fifo.empty() && input().allKeysUp());
+
+    M5.Imu.mask = m5::IMU_Class::sensor_mask_accel;
+    expectNoSend({e, space, -e, -space});
+    assert(scenes().active() == &sourcesScene);
+    auto checkMotion = [](bool moving) {
+        const auto before = HAL::skyTransfers;
+        for (int i = 0; i < 24; ++i) loop();
+        assert((HAL::skyTransfers > before) == moving);
+    };
+    checkMotion(true);  // Space overlapped E.
+    enqueue({space});
+    loop();
+    checkMotion(false);
+    expectNoSend({enter, -enter, -space});
+    // Fn has no key event of its own, but still prevents a fresh press.
+    expectNoSend({fn, enter, -enter, space, -space, -fn});
+    assert(scenes().active() == &sourcesScene);
+    checkMotion(false);
+    expectNoSend({space, -space});
+    checkMotion(true);
+    M5.Imu.mask = 0;
+    assert(fillCount == fills && hardwareReads == reads && Serial1.sent.empty());
+
+    // A fresh Enter replaces Sources. Back before block eight returns
+    // straight to the same menu choice.
+    expectNoSend({enter, -enter});
+    assert(scenes().active() == &rngScene && scenes().depth() == 2);
+    for (int i = 0; i < 6; ++i) loop();
+    assert(fillCount == fills + 7);
+    expectNoSend({backtick, -backtick});
+    assert(scenes().active() == &menuScene && scenes().depth() == 1);
+    assert(menuScene.menuList.selected() == 2 && fillCount == fills + 7);
+    menuScene.menuList.setSelected(0);
+}
+
 void testKeyboardBack() {
     menuScene.menuList.setSelected(1);
     expectNoSend({enter, -enter, enter, -enter});
@@ -401,6 +473,19 @@ void testKeyboardBack() {
     assert(scenes().active() == &menuScene);
     for (int i = 0; i < 20; ++i) loop();
     assert(Serial.sent.size() == partialBytes && input().allKeysUp());
+    Serial.sent.clear();
+}
+
+void testSourcesRadioLoss() {
+    expectNoSend({e, -e});
+    assert(scenes().active() == &sourcesScene);
+    const auto fills = fillCount;
+    const auto polls = M5.Imu.updates;
+    radioRunning = false;
+    loop();
+    assert(!running && scenes().empty() && M5Cardputer.Display.message == "RNG radio stopped");
+    loop();
+    assert(M5.Imu.updates == polls && fillCount == fills && Serial.sent.empty() && Serial1.sent.empty());
 }
 }
 
@@ -413,7 +498,8 @@ int main() {
     testGameShortcuts();
     testConsent();
     testPrintConsent();
+    testSources();
     testKeyboardBack();
-    CardGFX::shutdown();
+    testSourcesRadioLoss();
     std::puts("ADV keyboard checks passed");
 }

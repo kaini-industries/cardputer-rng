@@ -2,6 +2,7 @@
 #include <cardgfx.h>
 #include <M5Cardputer.h>
 #include "dice_scene.h"
+#include "sources_scene.h"
 #include <algorithm>
 #include <cassert>
 #include <cstdio>
@@ -377,7 +378,47 @@ static void rendering() {
     assert(display[50][50] == 0 && scenes().empty());
 }
 
+static void relayTiming() {
+    constexpr ImuReport accel{true, true, false}, gyro{true, false, true}, quiet{true, false, false};
+    RelayHistory history;
+    // Cross the millisecond wrap between two reports in the same interval.
+    constexpr uint32_t t = UINT32_MAX - 90;
+    assert(history.observe(t, accel, false));
+    assert(!history.observe(t + 199, gyro, false) && !history.active());
+    assert(history.observe(t + 200, accel, false));
+    assert(history.slots[0] == 3 && history.pending == 1 && history.phase == 0);
+    assert(!history.observe(t + 266, quiet, false));
+    assert(history.observe(t + 267, quiet, false));
+    assert(!history.observe(t + 333, quiet, false));
+    assert(history.observe(t + 334, quiet, false));
+
+    // Only the interval we actually sampled may light up after a late frame.
+    assert(history.observe(t + 850, gyro, false));
+    assert(history.phase == 50 && history.stripe == 4 && history.pending == 2);
+    const uint8_t expected[] = {0, 0, 1, 3, 0, 0};
+    assert(std::equal(std::begin(expected), std::end(expected), history.slots));
+    assert(history.observe(t + 1800, quiet, false));
+    assert(history.slots[4] == 2 && history.active() == 2);
+    assert(!history.observe(t + 1870, quiet, false)); // Static echo, no flight.
+    assert(history.observe(t + 2000, quiet, false));
+    assert(history.observe(t + 2200, accel, false));
+    assert(!history.active() && history.stripe == 0);
+    assert(!history.observe(t + 3600, quiet, false));
+    assert(!history.active() && !history.pending); // More than six intervals elapsed.
+
+    // Disabling drops even a partial interval. Re-enable with a clean clock.
+    assert(!history.observe(t + 3650, accel, false));
+    assert(history.observe(t + 3690, {}, false));
+    assert(!history.enabled && !history.pending && !history.active());
+    assert(history.observe(t + 3700, gyro, true));
+    assert(history.observe(t + 3900, quiet, true));
+    assert(history.active() == 2);
+    assert(!history.observe(t + 4900, quiet, true));
+    assert(history.observe(t + 5100, quiet, true) && !history.active());
+}
+
 int main() {
+    relayTiming();
     clipping();
     roundedRectangles();
     largeGrid();

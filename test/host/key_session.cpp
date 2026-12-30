@@ -42,7 +42,8 @@ void testStandalone() {
     radioRunning = true;
     M5.Imu.enabled = false;
     M5.Imu.mask = accel | gyro;
-    session.pollImu();
+    const auto report = session.pollImu();
+    assert(!report.enabled && !report.accel && !report.gyro);
     assert(!M5.Imu.updates && !M5.Imu.reads);
     session.start();
     finish(session);
@@ -67,7 +68,8 @@ Block withMotion(int mask, m5::imu_data_t sample) {
     M5.Imu.data = sample;
     M5.Imu.mask = mask;
     KeySession session;
-    session.pollImu(); // A report while on the menu goes into the first block.
+    const auto report = session.pollImu(); // A menu report goes into the first block.
+    assert(report.enabled && report.accel == bool(mask & accel) && report.gyro == bool(mask & gyro));
     const bool fresh = mask & (accel | gyro);
     assert(M5.Imu.updates == 1 && M5.Imu.reads == unsigned(fresh));
     M5.Imu.mask = 0;

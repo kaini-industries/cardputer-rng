@@ -6,6 +6,16 @@ Generate a 256-byte random key on an [M5Stack Cardputer ADV](https://docs.m5stac
 
 [v0.7 Launcher BIN](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.7/Cardputer-RNG-ADV-v0.7.bin) · [v0.7 standalone ZIP](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.7/cardputer-adv-v0.7-firmware.zip) · [Release notes](https://github.com/kaini-industries/cardputer-rng/releases/tag/v0.7) · [Install](#install) · [Grove wiring and printing](#print-a-pad-over-grove) · [Controls](#controls) · [Build and test](#build-and-test)
 
+## Night Relay in the current build
+
+Press **E** from any menu choice to open [Entropy Sources](docs/entropy-sources.md). Mint slashes show fresh accelerometer reports and paired pink dots show fresh gyroscope reports. When both report in the same 200 ms interval, their halves of the sun meet in a white line. Sensors can report while the ADV is sitting still. The display shows recent activity without estimating key strength.
+
+![Night Relay on the simulated ADV, showing both sensors, individual reports, still mode and a quiet interval](docs/images/entropy-sources.gif)
+
+**Space** toggles a still view with live status labels. **Enter** starts key generation immediately. **Backtick** returns to your previous menu choice. Watching uses the existing sensor poll and draws no random bytes.
+
+For Launcher, use the current [firmware.bin](bin/cardputer-adv/firmware.bin). The linked v0.7 release predates Night Relay.
+
 ## What's new in v0.7
 
 [Watch the startup animation](docs/images/adv-startup.gif). Green hexadecimal rain reveals the RNG logo, then the menu opens after 1.8 seconds. Tap **Enter** to skip straight to the menu. Press it again to select an item. The rain uses a visual pattern independent of key generation.
@@ -123,6 +133,8 @@ Use **`;`** to move up and **`.`** to move down. Hold either key to repeat. **En
 
 | Screen | Controls | Backtick |
 | --- | --- | --- |
+| Main menu | **E** opens Entropy Sources from any highlighted choice. **Enter** selects the highlighted choice. | Stays on the menu. |
+| Entropy Sources | **Space** switches between animation and still mode. **Enter** starts generation. | Restores the previous menu choice. |
 | Flip a Coin | **Enter** flips once. **Space** switches between single flips and best of three, resetting the score. | Returns to the main menu. Reopening starts in single-flip mode. |
 | Best of three | **Enter** flips once. Watch the scores in the top corners. After a win, **Enter** starts a rematch. | Leaves the match and returns to the main menu. |
 | Die picker | Choose d4, d6, d8, d10, d12, d20, or d100. Press **Enter** for one die or **2** for a pair. | Returns to the main menu. |
@@ -199,6 +211,7 @@ On a Cardputer ADV, a temporary **v0.4** test build fed switch events through th
 ### Try it on the board
 
 - Boot on battery and watch the rain give way to the menu. Boot again over USB and hold **Enter** during the rain. The menu should stay on **Generate Key** without starting a request.
+- Highlight **Roll Dice**, tap **E**, then try **Space** twice. The labels should keep updating while the trails are hidden. Tap backtick and check that **Roll Dice** stays selected. Reopen Sources and tap **Enter** to generate a disposable key.
 - Try a single flip, then press **Space** and play a match. Check that a rematch resets the scores before the first flip lands.
 - Highlight d6, press **2**, and check the sum. Reroll with **Enter**. Tap **backtick** for the picker, press **Enter** for one die, then tap **backtick** twice to reach the menu.
 - Generate disposable results at rest and in motion. Look for `+IMU`, switch formats, and verify that the fingerprint stays fixed.

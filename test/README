@@ -25,7 +25,9 @@ Set CXX to choose a different compatible compiler. No board is required.
   usb_export.cpp Simulates the CDC FIFO and endpoint separately. Checks claim
                  contention, rejected transfers, callback timing, buffer lifetime,
                  lost line endings, retries and per-packet and overall timeouts.
-  gfx.cpp        Checks clipping, grids, rounded corners, focus, transitions and
+  gfx.cpp        Exercises Night Relay timing, skipped intervals, clock wrap,
+                 echo expiry and disabling a sensor mid-interval.
+                 Checks clipping, grids, rounded corners, focus, transitions and
                  display updates. Exercises all seven picker highlights, rolls,
                  cancellation and generic list scrolling at different font sizes.
   app.cpp        Runs the real application with simulated hardware. Checks
@@ -35,6 +37,10 @@ Set CXX to choose a different compatible compiler. No board is required.
                  single flips, match and rematch hints, picker restoration,
                  screen clearing, USB confirmation, slow transfers, print setup,
                  baud changes, locked reprints, new keys and cancellation.
+                 Checks Night Relay labels, paired and single arrivals, redraw
+                 bounds and cadence, quiet and still modes, single polling,
+                 sensor-value-independent pixels, and both hex pages after
+                 replaying identical inputs through the two generation paths.
   keyboard.cpp   Runs the pinned ADV keyboard reader with a simulated TCA8418.
                  One driver error is expected during the missing-device test.
                  Checks held Enter to skip startup, modifiers, one-key Back,
@@ -43,6 +49,8 @@ Set CXX to choose a different compatible compiler. No board is required.
                  G0 with a full queue, a failed event count read, an immediate
                  fresh selection after G0, pair rolls with the 2 key, best-of-three
                  scoring, USB and printer confirmation, and keyboard cancellation.
+                 Exercises the E shortcut, overlapping keys, Space, menu selection
+                 restoration, cancellation and radio shutdown in Sources.
 
 test_firmware.py checks that packaging rejects incomplete releases, damaged
 or incompatible images, stale builds and oversized Launcher apps when a slot
