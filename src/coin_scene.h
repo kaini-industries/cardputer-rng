@@ -2,7 +2,7 @@
 #define COIN_SCENE_H
 
 #include <cardgfx.h>
-#include <RNG.h>
+#include <esp_random.h>
 
 using namespace CardGFX;
 
@@ -29,47 +29,40 @@ public:
         topBar.setDrawSeparator(true);
         addWidget(&topBar);
 
-        hintLabel.setBounds({0, 124, SCREEN_W, 11});
-        hintLabel.setText("Press ENTER to flip");
+        hintLabel.setBounds({0, SCREEN_H - 11, SCREEN_W, 11});
         hintLabel.setAlign(Label::Align::Center);
-        hintLabel.setColor(CardGFX::theme().fgSecondary);
+        hintLabel.setScale(1);
         addWidget(&hintLabel);
     }
 
     void onEnter() override {
+        animFrames = 0;
         hasResult = false;
-        hintLabel.setText("Press ENTER to flip");
-        hintLabel.markDirty();
+        hintLabel.setText("[G0] Menu");
         topBar.markDirty();
     }
 
     void onTick(uint32_t dt_ms) override {
         if (animFrames > 0) {
             animFrames--;
-            topBar.markDirty(); // force redraw every frame during animation
+            invalidateOverlay();
         }
     }
 
     bool onInput(const InputEvent& event) override {
         if (!event.isDown()) return false;
 
-        // Block input during flip animation
-        if (animFrames > 0) return true;
-
         if (event.key == Key::ESCAPE) {
             CardGFX::scenes().pop(Transition::SlideRight);
             return true;
         }
+        if (animFrames > 0) return true;
 
         if (event.key == Key::ENTER) {
-            byte rnd;
-            RNG.rand(&rnd, 1);
-            isHeads = (rnd & 1) == 0;
+            isHeads = (esp_random() & 1U) == 0;
             hasResult = true;
             animFrames = ANIM_TOTAL;
             hintLabel.setText("[ENT] Flip  [G0] Menu");
-            hintLabel.markDirty();
-            topBar.markDirty();
             return true;
         }
 
@@ -77,8 +70,6 @@ public:
     }
 
     void onDrawOverlay(Canvas& fb, const Theme& theme) override {
-        if (!hasResult) return;
-
         bool animating = (animFrames > 0);
 
         fb.fillRect(0, 12, SCREEN_W, SCREEN_H - 23, theme.bgPrimary);
@@ -88,9 +79,8 @@ public:
         int16_t r = 28;
 
         // During animation: alternate H/T each frame, squish coin horizontally
-        bool showHeads;
         if (animating) {
-            showHeads = (animFrames % 2 == 0);
+            bool showHeads = (animFrames % 2 == 0);
             // Squish: width goes full → thin → full (triangle wave)
             // animFrames counts down from 12 to 1
             // halfPoint = 6, distance from center gives squish amount
@@ -108,19 +98,19 @@ public:
                 fb.drawText(cx - 7, cy - 10, letter, theme.bgPrimary, 3);
             }
         } else {
-            showHeads = isHeads;
-            uint16_t coinColor = isHeads ? theme.accent : theme.success;
+            // A gold question mark invites the first flip without picking a side.
+            uint16_t coinColor = !hasResult ? theme.warning : (isHeads ? theme.accent : theme.success);
             fb.fillCircle(cx, cy, r, coinColor);
             fb.drawCircle(cx, cy, r, theme.fgPrimary);
+            fb.drawCircle(cx, cy, r - 4, theme.bgPrimary);
 
-            const char* letter = isHeads ? "H" : "T";
+            const char* letter = !hasResult ? "?" : (isHeads ? "H" : "T");
             fb.drawText(cx - 7, cy - 10, letter, theme.bgPrimary, 3);
 
-            // Result word below coin
-            const char* word = isHeads ? "HEADS" : "TAILS";
-            int16_t tw = fb.textWidth(word, 2);
+            const char* resultText = !hasResult ? "ENTER to flip" : (isHeads ? "HEADS" : "TAILS");
+            int16_t tw = fb.textWidth(resultText, 2);
             int16_t tx = (SCREEN_W - tw) / 2;
-            fb.drawText(tx, cy + r + 6, word, coinColor, 2);
+            fb.drawText(tx, cy + r + 6, resultText, coinColor, 2);
         }
     }
 };

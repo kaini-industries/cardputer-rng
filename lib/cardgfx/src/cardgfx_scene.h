@@ -54,11 +54,16 @@ public:
     /** Called when this scene is deactivated (popped or covered). */
     virtual void onExit() {}
 
-    /** Called every frame. Process game logic here. */
+    /** Request a full repaint, e.g. after a background change. */
+    void invalidate() { m_repaint = true; }
+    /** Redraw a dynamic overlay without erasing the widgets beneath it. */
+    void invalidateOverlay() { m_overlayDirty = true; }
+
+    /** Called every frame after input. Process game logic here. */
     virtual void onTick(uint32_t dt_ms) {}
 
     /**
-     * Called after all widgets have drawn.
+     * Called after a repaint or invalidateOverlay().
      * Use for overlay drawing (cursors, debug info, etc.)
      */
     virtual void onDrawOverlay(Canvas& framebuffer, const Theme& theme) {}
@@ -80,15 +85,17 @@ protected:
     Widget*     m_widgets[MAX_WIDGETS_PER_SCENE] = {};
     uint8_t     m_widgetCount = 0;
     FocusChain  m_focusChain;
+    bool        m_repaint = true;
+    bool        m_overlayDirty = true;
 };
 
 // ── Transition ───────────────────────────────────────────────────
 
 enum class Transition : uint8_t {
     None,       // Instant switch
-    FadeBlack,  // Fade to black, then fade in
-    SlideLeft,  // Slide outgoing left, incoming from right
-    SlideRight, // Slide outgoing right, incoming from left
+    FadeBlack,  // Fade in from black
+    SlideLeft,  // Slide in from right
+    SlideRight, // Slide in from left
 };
 
 // ── Scene Manager ────────────────────────────────────────────────
@@ -100,7 +107,7 @@ enum class Transition : uint8_t {
  * without destroying it. Popping returns to exactly where you left off.
  *
  * Only the top scene receives input and tick events.
- * Drawing can optionally render the scene below (for transparent overlays).
+ * A stack change repaints the incoming scene on a clean framebuffer.
  */
 class SceneManager {
 public:
@@ -153,7 +160,7 @@ public:
     // ── Frame Processing ─────────────────────────────────────────
 
     /**
-     * Process one frame: tick, input routing, drawing.
+     * Process input, tick the active scene and present changed pixels.
      * @param dt_ms     Delta time in milliseconds.
      * @param input     Input manager to pull events from.
      * @param fb        Framebuffer canvas to draw into.
@@ -182,7 +189,9 @@ private:
     uint32_t   m_transitionTime = 0;
     uint32_t   m_transitionDuration = 200; // ms
 
-    void startTransition(Transition t);
+    uint32_t m_revision = 0;
+    bool m_emptyRepaint = false;
+    void activateScene(Transition t);
     void updateTransition(uint32_t dt_ms, Canvas& fb);
 };
 

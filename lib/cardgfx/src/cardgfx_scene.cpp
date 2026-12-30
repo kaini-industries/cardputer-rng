@@ -1,5 +1,6 @@
 #include "cardgfx_scene.h"
 #include <cstring>
+#include <algorithm>
 
 namespace CardGFX {
 
@@ -15,11 +16,9 @@ bool Scene::addWidget(Widget* widget, bool focusable) {
         if (m_widgets[i] == widget) return false;
     }
 
+    if (focusable && !m_focusChain.add(widget)) return false;
     m_widgets[m_widgetCount++] = widget;
-
-    if (focusable && widget->isFocusable()) {
-        m_focusChain.add(widget);
-    }
+    invalidate();
     return true;
 }
 
@@ -34,6 +33,7 @@ void Scene::removeWidget(Widget* widget) {
             }
             m_widgetCount--;
             m_widgets[m_widgetCount] = nullptr;
+            invalidate();
             return;
         }
     }
@@ -55,39 +55,37 @@ void Scene::tickWidgets(uint32_t dt_ms) {
 }
 
 void Scene::drawWidgets(Canvas& framebuffer, const Theme& theme) {
-    // We use a small scratch canvas per widget. If the widget's bounds
-    // match a region of the framebuffer, we can draw directly.
-    // For simplicity, each widget draws into a temporary canvas that
-    // gets blitted to the framebuffer.
+    m_focusChain.refresh();
+    // Movement or hiding can expose the background or other widgets.
+    for (uint8_t i = 0; i < m_widgetCount; ++i) {
+        if (m_widgets[i]->layoutDirty()) m_repaint = true;
+    }
+    if (m_repaint) framebuffer.fill(theme.bgPrimary);
 
-    for (uint8_t i = 0; i < m_widgetCount; i++) {
+    for (uint8_t i = 0; i < m_widgetCount; ++i) {
         Widget* w = m_widgets[i];
-        if (!w->isVisible()) continue;
-        if (!w->isDirty()) continue;
-
-        const Bounds& b = w->bounds();
-        if (b.w == 0 || b.h == 0) continue;
-
-        // Create a temporary canvas sized to the widget
-        Canvas widgetCanvas;
-        bool usePsram = ((uint32_t)b.w * b.h * 2) > 4096;
-        if (!widgetCanvas.create(b.w, b.h, usePsram)) continue;
-
-        // Fill with background
-        widgetCanvas.fill(theme.bgPrimary);
-
-        // Let the widget draw
-        w->onDraw(widgetCanvas, theme);
-
-        // Blit to framebuffer
-        framebuffer.blit(widgetCanvas, b.x, b.y);
-
+        const Rect bounds = w->bounds().toRect();
+        // Repaint overlapping later widgets to preserve their stacking order.
+        const bool exposed = framebuffer.isDirty() && bounds.intersects(framebuffer.dirtyRect());
+        if (w->isVisible() && (m_repaint || w->isDirty() || exposed)) {
+            Canvas view(framebuffer, bounds);
+            if (view.valid()) {
+                view.fill(theme.bgPrimary);
+                w->onDraw(view, theme);
+                framebuffer.markDirty(bounds);
+            }
+        }
         w->clearDirty();
-        // widgetCanvas automatically destroyed at scope exit
+    }
+    m_repaint = false;
+    if (m_overlayDirty || framebuffer.isDirty()) {
+        m_overlayDirty = false;
+        onDrawOverlay(framebuffer, theme);
     }
 }
 
 bool Scene::routeInput(const InputEvent& event) {
+    m_focusChain.refresh();
     // First, try the focused widget
     Widget* focused = m_focusChain.focused();
     if (focused && focused->isVisible() && focused->onInput(event)) {
@@ -95,7 +93,7 @@ bool Scene::routeInput(const InputEvent& event) {
     }
 
     // Tab to change focus
-    if (event.isDown() && event.key == Key::TAB) {
+    if (focused && event.isDown() && event.key == Key::TAB) {
         if (event.hasShift()) {
             m_focusChain.focusPrev();
         } else {
@@ -128,11 +126,7 @@ bool SceneManager::push(Scene* scene, Transition transition) {
 
     // Push new scene
     m_stack[m_stackDepth++] = scene;
-    scene->onEnter();
-
-    if (transition != Transition::None) {
-        startTransition(transition);
-    }
+    activateScene(transition);
     return true;
 }
 
@@ -149,14 +143,7 @@ Scene* SceneManager::pop(Transition transition) {
     popped->onExit();
     m_stack[m_stackDepth] = nullptr;
 
-    // Resume the scene underneath
-    if (m_stackDepth > 0) {
-        m_stack[m_stackDepth - 1]->onEnter();
-    }
-
-    if (transition != Transition::None) {
-        startTransition(transition);
-    }
+    activateScene(transition);
     return popped;
 }
 
@@ -168,11 +155,7 @@ bool SceneManager::replace(Scene* scene, Transition transition) {
     } else {
         m_stack[m_stackDepth++] = scene;
     }
-    scene->onEnter();
-
-    if (transition != Transition::None) {
-        startTransition(transition);
-    }
+    activateScene(transition);
     return true;
 }
 
@@ -194,78 +177,87 @@ Scene* SceneManager::findByName(const char* name) const {
 void SceneManager::processFrame(uint32_t dt_ms, InputManager& input,
                                 Canvas& fb, const Theme& theme) {
     Scene* current = active();
-    if (!current) return;
-
-    // 1. Tick
-    current->onTick(dt_ms);
-    current->tickWidgets(dt_ms);
-
-    // 2. Process input
-    while (input.hasEvents()) {
-        InputEvent event = input.nextEvent();
-
-        // Scene-level bindings checked by the caller (or we could
-        // integrate InputManager bindings here)
-        if (input.processBindings(event)) continue;
-
-        // Route to scene's widget focus chain
-        current->routeInput(event);
+    const uint32_t revision = m_revision;
+    // Allow cancellation before the scene can complete work in this frame.
+    while (current && input.hasEvents() && revision == m_revision) {
+        const InputEvent event = input.nextEvent();
+        if (!input.processBindings(event) && revision == m_revision) {
+            current->routeInput(event);
+        }
+    }
+    if (current && revision == m_revision) {
+        current->onTick(dt_ms);
+        if (revision == m_revision) current->tickWidgets(dt_ms);
     }
 
-    // 3. Draw
+    if (!current || revision != m_revision) {
+        input.clearEvents();
+        input.cancelRepeat();
+        current = active();
+    }
+    if (!current) {
+        if (m_emptyRepaint) {
+            fb.fill(theme.bgPrimary);
+            fb.pushToScreen(0, 0);
+            m_emptyRepaint = false;
+        }
+        return;
+    }
+
     current->drawWidgets(fb, theme);
-    current->onDrawOverlay(fb, theme);
-
-    // 4. Transition overlay
-    if (m_transitioning) {
-        updateTransition(dt_ms, fb);
-    }
-
-    // 5. Push framebuffer to screen
-    fb.pushToScreen(0, 0, false);  // Full push for simplicity
+    if (m_transitioning) updateTransition(dt_ms, fb);
+    if (!m_transitioning) fb.pushToScreen(0, 0);
 }
 
-void SceneManager::startTransition(Transition t) {
-    m_transitioning = true;
+void SceneManager::activateScene(Transition t) {
+    ++m_revision;
+    m_emptyRepaint = empty();
+    m_transitioning = !empty() && t != Transition::None;
     m_transitionType = t;
     m_transitionTime = 0;
+    // Wipe the panel immediately. No transition may reuse outgoing pixels.
+    HAL::clear();
+    if (Scene* incoming = active()) {
+        incoming->invalidate();
+        incoming->onEnter();
+    }
 }
 
 void SceneManager::updateTransition(uint32_t dt_ms, Canvas& fb) {
     m_transitionTime += dt_ms;
-
-    float progress = (float)m_transitionTime / (float)m_transitionDuration;
-    if (progress >= 1.0f) {
+    if (m_transitionTime >= m_transitionDuration || fb.width() > SCREEN_W) {
         m_transitioning = false;
+        fb.markAllDirty();
         return;
     }
 
-    switch (m_transitionType) {
-    case Transition::FadeBlack: {
-        // Darken the framebuffer by blending toward black
-        // In the first half, fade out; in the second half, the new scene
-        // is already drawn so it fades in naturally.
-        if (progress < 0.5f) {
-            float alpha = progress * 2.0f;  // 0 → 1
-            uint16_t* buf = fb.buffer();
-            uint32_t count = (uint32_t)fb.width() * fb.height();
-            uint8_t invAlpha = (uint8_t)((1.0f - alpha) * 31);
-            for (uint32_t i = 0; i < count; i++) {
-                uint16_t c = buf[i];
-                uint8_t r = ((c >> 11) & 0x1F) * invAlpha / 31;
-                uint8_t g = ((c >> 5) & 0x3F) * invAlpha / 63 * 2;
-                uint8_t b = (c & 0x1F) * invAlpha / 31;
-                buf[i] = (r << 11) | (g << 5) | b;
+    // Transform the new scene one scanline at a time, leaving the original
+    // framebuffer intact. The final frame can be pushed without recomputing it.
+    uint16_t line[SCREEN_W];
+    const int width = fb.width();
+    const int visible = width * m_transitionTime / m_transitionDuration;
+    const uint32_t alpha = 255 * m_transitionTime / m_transitionDuration;
+    for (uint16_t y = 0; y < fb.height(); ++y) {
+        const auto* src = fb.row(y);
+        if (m_transitionType == Transition::FadeBlack) {
+            for (int x = 0; x < width; ++x) {
+                const uint16_t pixel = src[x];
+                const auto r = (pixel >> 11) * alpha / 255;
+                const auto g = ((pixel >> 5) & 63) * alpha / 255;
+                const auto b = (pixel & 31) * alpha / 255;
+                line[x] = (r << 11) | (g << 5) | b;
             }
-            fb.markAllDirty();
+        } else {
+            std::fill_n(line, width, 0);
+            if (m_transitionType == Transition::SlideLeft) {
+                std::copy_n(src, visible, line + width - visible);
+            } else {
+                std::copy_n(src + width - visible, visible, line);
+            }
         }
-        break;
+        HAL::pushRegion(0, y, width, 1, line);
     }
-    default:
-        // Other transitions can be added later
-        m_transitioning = false;
-        break;
-    }
+    fb.clearDirty();
 }
 
 } // namespace CardGFX

@@ -1,0 +1,4 @@
+# The firmware verifier hashes the exact bytes of checked-out build inputs.
+* text=auto eol=lf
+*.bin binary
+*.png binary

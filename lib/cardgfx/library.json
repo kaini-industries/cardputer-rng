@@ -1,7 +1,7 @@
 {
   "name": "CardGFX",
   "version": "0.1.0",
-  "description": "Lightweight sprite-based UI framework for M5Stack Cardputer (ESP32-S3 / ST7789 240x135)",
+  "description": "Framebuffer UI framework for M5Stack Cardputer (ESP32-S3 / ST7789 240x135)",
   "keywords": "cardputer, esp32, gui, ui, tft, sprite, widget",
   "license": "MIT",
   "frameworks": "arduino",

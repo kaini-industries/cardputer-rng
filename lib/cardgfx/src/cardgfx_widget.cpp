@@ -24,11 +24,7 @@ bool FocusChain::add(Widget* widget) {
 
     m_chain[m_count++] = widget;
 
-    // Auto-focus the first widget added
-    if (m_count == 1) {
-        m_focusIndex = 0;
-        widget->setFocused(true);
-    }
+    refresh();
     return true;
 }
 
@@ -46,21 +42,20 @@ void FocusChain::remove(Widget* widget) {
             m_count--;
             m_chain[m_count] = nullptr;
 
-            // Adjust focus index
-            if (m_count == 0) {
+            if (m_focusIndex == i) {
                 m_focusIndex = -1;
-            } else if (m_focusIndex >= m_count) {
-                m_focusIndex = m_count - 1;
-                m_chain[m_focusIndex]->setFocused(true);
-            } else if (m_focusIndex == i) {
-                // Re-focus the widget now at this index
-                if (m_focusIndex < m_count) {
-                    m_chain[m_focusIndex]->setFocused(true);
-                }
+                refresh();
+            } else if (m_focusIndex > i) {
+                --m_focusIndex;
             }
             return;
         }
     }
+}
+
+void FocusChain::refresh() {
+    Widget* current = focused();
+    if (!current || !current->isVisible() || !current->isFocusable()) focusNext();
 }
 
 void FocusChain::focusNext() {
@@ -80,6 +75,7 @@ void FocusChain::focusNext() {
             return;
         }
     }
+    m_focusIndex = -1;
 }
 
 void FocusChain::focusPrev() {
@@ -89,6 +85,7 @@ void FocusChain::focusPrev() {
         m_chain[m_focusIndex]->setFocused(false);
     }
 
+    if (m_focusIndex < 0) m_focusIndex = 0;
     for (uint8_t attempts = 0; attempts < m_count; attempts++) {
         m_focusIndex = (m_focusIndex - 1 + m_count) % m_count;
         Widget* w = m_chain[m_focusIndex];
@@ -97,10 +94,11 @@ void FocusChain::focusPrev() {
             return;
         }
     }
+    m_focusIndex = -1;
 }
 
 void FocusChain::focusWidget(Widget* widget) {
-    if (!widget) return;
+    if (!widget || !widget->isVisible() || !widget->isFocusable()) return;
     for (uint8_t i = 0; i < m_count; i++) {
         if (m_chain[i] == widget) {
             if (m_focusIndex >= 0 && m_focusIndex < m_count) {

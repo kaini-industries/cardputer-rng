@@ -1,0 +1,417 @@
+// Exercise the actual setup, loop and scenes with simulated hardware.
+#include "main.cpp"
+#include <esp_random.h>
+#include <tusb.h>
+#include <device/dcd.h>
+#include <algorithm>
+#include <array>
+#include <cassert>
+#include <string>
+
+namespace {
+std::array<uint16_t, SCREEN_W * SCREEN_H> panel{};
+bool panelAvailable = true;
+
+void frames(int count) {
+    while (count--) loop();
+}
+
+void press(char key) {
+    auto& keys = M5Cardputer.Keyboard.state;
+    if (key == '\n') keys.hid_keys = {0x28};
+    else keys.word = {key};
+    loop();
+    keys = {};
+    loop();
+}
+
+void cancel() {
+    M5Cardputer.BtnA.pressed = true;
+    loop();
+    M5Cardputer.BtnA.pressed = false;
+    loop();
+}
+
+void boot() {
+    auto& message = M5Cardputer.Display.message;
+    panelAvailable = false;
+    setup();
+    assert(!running && message == "Display init failed");
+    panelAvailable = true;
+    M5.type = m5::board_t::board_M5Cardputer;
+    setup();
+    assert(!running && message == "Cardputer ADV required" && !radioRunning);
+    M5.type = m5::board_t::board_M5CardputerADV;
+    radioCanStart = false;
+    setup();
+    loop();
+    assert(!running && message == "RNG radio unavailable" && hardwareReads == 0);
+    assert(!fillCount);
+    radioCanStart = true;
+    setup();
+    assert(running && radioRunning);
+    loop(); // Draw the menu. The very next Enter should start a request.
+    assert(scenes().active() == &menuScene && Serial.sent.empty() && !fillCount);
+    assert(M5.Imu.updates == 1 && !M5.Imu.reads);
+}
+
+void checkTitle(const char* title) {
+    Canvas expected;
+    assert(expected.create(SCREEN_W, 11));
+    StatusBar header;
+    header.setBounds({0, 0, SCREEN_W, 11});
+    header.setCenter(title);
+    header.onDraw(expected, theme());
+    // Ignore the fingerprint and page numbers on either side.
+    for (int row = 0; row < 11; ++row)
+        assert(std::equal(expected.row(row) + 60, expected.row(row) + 180,
+                          panel.begin() + row * SCREEN_W + 60));
+}
+
+void generateFromMenu() {
+    const auto previous = fillCount;
+    const auto bytes = fillBytes;
+    press('\n');
+    // The press enters the scene, then the release frame supplies block one.
+    assert(scenes().active() == &rngScene && fillCount == previous + 1);
+    frames(7);
+    assert(fillCount == previous + 8 && fillBytes == bytes + KeySession::SIZE);
+    assert(Serial.sent.empty());
+}
+
+void checkExportedHex(const std::string& output) {
+    const std::string heading = "--- KEY (raw hex) ---\n";
+    const auto hex = output.find(heading);
+    assert(hex != std::string::npos);
+    const auto offset = hex + heading.size();
+    assert(output.size() - offset == 8 * 65);
+    for (size_t row = offset; row < output.size(); row += 65) {
+        assert(output.find_first_not_of("0123456789ABCDEF", row) == row + 64);
+        assert(output[row + 64] == '\n');
+    }
+}
+
+void testUsbConsent() {
+    auto& keys = M5Cardputer.Keyboard.state;
+    const auto firstPage = panel;
+    auto expectCancelled = [&] {
+        keys = {};
+        loop();
+        press('y'); // A later Y without a fresh U must also be harmless.
+        assert(panel == firstPage && Serial.sent.empty() && !Serial.flushes);
+    };
+
+    keys.word = {'u', 'y'};
+    loop();
+    expectCancelled();
+    keys.word = {'u'};
+    loop();
+    keys.word = {'y'}; // U-up and Y-down in the same frame.
+    loop();
+    expectCancelled();
+    press('u');
+    keys.word = {'y', 'z'};
+    loop();
+    expectCancelled();
+    press('u');
+    keys.hid_keys = {0x2B};
+    loop();
+    expectCancelled();
+    press('u');
+    press('n');
+    expectCancelled();
+    press('u');
+    keys.word = {'y'};
+    frames(3);
+    keys.word = {'z'}; // Y-up and another press in the same frame.
+    loop();
+    expectCancelled();
+
+    using State = Keyboard_Class::KeysState;
+    for (auto mod : {&State::fn, &State::opt, &State::ctrl, &State::shift, &State::alt}) {
+        keys.*mod = true;
+        press('u');
+        expectCancelled();
+        press('u');
+        keys.*mod = true;
+        press('y');
+        expectCancelled();
+        press('u');
+        keys.word = {'y'};
+        loop();
+        keys = {};
+        keys.*mod = true; // The modifier appears as Y is released.
+        loop();
+        expectCancelled();
+    }
+
+    press('u');
+    delay(10000);
+    expectCancelled();
+    const uint32_t requestedAt = millis();
+    press('u');
+    keys.word = {'y'};
+    frames(3);
+    delay(10000 - uint32_t(millis() - requestedAt));
+    expectCancelled(); // Release exactly at the original deadline.
+    for (bool holdY : {false, true}) {
+        press('u');
+        if (holdY) {
+            keys.word = {'y'};
+            loop();
+        }
+        Serial.connected = false;
+        keys = {};
+        loop();
+        Serial.connected = true;
+        expectCancelled();
+    }
+
+    // A reconnect between frames still cancels the original request.
+    for (auto event : {DCD_EVENT_BUS_RESET, DCD_EVENT_UNPLUGGED,
+                       DCD_EVENT_SETUP_RECEIVED, DCD_EVENT_SUSPEND}) {
+        press('u');
+        keys.word = {'y'};
+        loop();
+        tud_event_hook_cb(0, event, true);
+        expectCancelled();
+    }
+
+    keys.word = {'u'};
+    frames(4);
+    keys = {};
+    loop();
+    keys.word = {'y'};
+    frames(4);
+    assert(Serial.sent.empty() && !Serial.flushes);
+    keys = {};
+    loop();
+}
+
+void testInterface() {
+    const auto menu = panel;
+    press('\n');
+    assert(scenes().active() == &rngScene && fillCount == 1);
+    frames(6);
+    assert(fillCount == 7);
+    cancel(); // A back event on tick eight must prevent the final fill.
+    assert(fillCount == 7 && fillBytes == 7 * KeySession::BLOCK_SIZE);
+    assert(scenes().active() == &menuScene && panel == menu && Serial.sent.empty());
+
+    generateFromMenu();
+    checkTitle("OTP");
+    const auto firstPage = panel;
+    press('/');
+    assert(panel != firstPage);
+    press(',');
+    assert(panel == firstPage);
+    for (int i = 0; i < 4; ++i) {
+        press(' ');
+        assert((panel == firstPage) == (i == 3));
+    }
+    testUsbConsent();
+    assert(Serial.sent.starts_with("--- KEY (OTP) ---\n") && Serial.flushes <= 8);
+    assert(Serial.sent.find("--- KEY (raw hex) ---") == std::string::npos);
+    frames(20);
+    const auto& output = Serial.sent;
+    assert(output.starts_with("--- KEY (OTP) ---\n"));
+    const auto digit = output.find("--- KEY (normalized digits) ---\n");
+    const auto binary = output.find("--- KEY (binary) ---\n");
+    const auto hex = output.find("--- KEY (raw hex) ---\n");
+    assert(digit < binary && binary < hex && hex < output.size());
+    checkExportedHex(output);
+    assert(Serial.flushes > 1 && !cdc.count && !cdc.busy && !cdc.detached);
+    const std::string complete = output;
+    const auto flushes = Serial.flushes;
+    Serial.sent.clear();
+    press('y');
+    press('u');
+    Serial.failNextWrite = true;
+    press('y');
+    assert(Serial.sent.empty() && Serial.flushes == flushes && !Serial.connected);
+    Serial.connected = true;
+    press('u');
+    cdc.onClaim = [] { tud_event_hook_cb(0, DCD_EVENT_BUS_RESET, true); };
+    press('y');
+    cdc.onClaim = nullptr;
+    assert(!cdc.claimed && !cdc.count && Serial.sent.empty() && !cdc.detached);
+    press('y');
+    assert(Serial.sent.empty());
+    press('u');
+    press('y');
+    frames(20);
+    assert(Serial.sent == complete);
+    Serial.sent.clear();
+
+    // An interruption mid-line must not join the next heading to old digits.
+    Serial.flushes = 0;
+    press('u');
+    cdc.onPoll = [] {
+        if (Serial.flushes == 2) tud_event_hook_cb(0, DCD_EVENT_SETUP_RECEIVED, true);
+    };
+    press('y');
+    cdc.onPoll = nullptr;
+    assert(Serial.flushes == 2 && !Serial.sent.empty() && Serial.sent.back() != '\n');
+    const auto partial = Serial.sent;
+    press('y');
+    press('u');
+    assert(Serial.sent == partial);
+    press('y');
+    frames(20);
+    assert(Serial.sent == partial + "\n" + complete);
+    Serial.sent.clear();
+
+    // N stops an in-progress export before the next batch, preserving the view.
+    press('u');
+    press('y');
+    const auto stopped = Serial.sent;
+    assert(!stopped.empty() && stopped.size() < complete.size());
+    press('n');
+    frames(80);
+    assert(panel == firstPage && Serial.sent == stopped);
+    press('u');
+    press('y');
+    frames(20);
+    assert(Serial.sent == stopped + (stopped.back() == '\n' ? "" : "\n") + complete);
+    Serial.sent.clear();
+
+    // Regenerating from the key screen must immediately replace the old view.
+    // U and Y during generation must not authorize sending either result.
+    const auto previous = fillCount;
+    const auto next = fillBytes;
+    M5.Imu.mask = m5::IMU_Class::sensor_mask_accel | m5::IMU_Class::sensor_mask_gyro;
+    M5.Imu.data = {{0.1f, -0.2f, 1.0f}, {0.5f, 0.0f, -1.0f}};
+    const auto reads = M5.Imu.reads;
+    press('\n');
+    assert(panel != firstPage && fillCount > previous && fillCount < previous + 8);
+    press('u');
+    press('y');
+    frames(4);
+    assert(M5.Imu.reads > reads);
+    M5.Imu.mask = 0;
+    assert(fillCount == previous + 8 && fillBytes == next + KeySession::SIZE);
+    assert(panel != firstPage && Serial.sent.empty());
+    checkTitle("OTP +IMU");
+    press(' ');
+    checkTitle("DIGITS +IMU");
+    press('u');
+    press('y');
+    frames(20);
+    checkExportedHex(Serial.sent);
+    assert(Serial.sent != complete);
+    Serial.sent.clear();
+    press('u');
+    M5Cardputer.Keyboard.state.word = {'y'};
+    cancel(); // Simultaneous confirm and exit must never authorize USB.
+    M5Cardputer.Keyboard.state = {};
+    loop();
+    assert(Serial.sent.empty() && panel == menu && scenes().active() == &menuScene);
+
+    // A slow monitor owns the first packet across frames. Input and the IMU
+    // must keep running. G0 stops the transfer even as the host becomes ready.
+    generateFromMenu();
+    press('u');
+    const auto before = millis();
+    const auto polls = M5.Imu.updates;
+    cdc.onPoll = [] { if (!Serial.sent.empty()) cdc.busy = true; };
+    press('y');
+    frames(2);
+    assert(millis() - before == 4 * FRAME_TIME_MS && M5.Imu.updates == polls + 4);
+    assert(Serial.sent == "--- KEY (OTP) ---\n" && !cdc.detached);
+    cdc.onPoll = nullptr;
+    cdc.busy = false;
+    cancel();
+    frames(10);
+    assert(scenes().active() == &menuScene && panel == menu && !cdc.detached);
+    assert(Serial.sent == "--- KEY (OTP) ---\n");
+    Serial.sent.clear();
+
+    // A packet still owned by the controller at timeout forces a detach.
+    // The scene's transport must stay blocked across a fresh key request.
+    M5.Imu.mask = m5::IMU_Class::sensor_mask_gyro;
+    loop(); // Include a fresh menu sample even if later updates are empty.
+    M5.Imu.mask = 0;
+    generateFromMenu();
+    checkTitle("OTP +IMU");
+    press('u');
+    cdc.onPoll = [] { if (!Serial.sent.empty()) cdc.busy = true; };
+    press('y');
+    frames(10);
+    assert(cdc.detached && !cdc.count && Serial.sent == "--- KEY (OTP) ---\n");
+    cdc = {};
+    Serial.sent.clear();
+    cancel();
+    generateFromMenu();
+    checkTitle("OTP");
+    press('u');
+    press('y');
+    assert(Serial.sent.empty());
+    cancel();
+}
+
+void testCoin() {
+    const auto initialReads = hardwareReads;
+    press('.');
+    press('\n');
+    frames(10);
+    assert(scenes().active() == &coinScene && !coinScene.hasResult);
+    assert(hardwareReads == initialReads && panel[55 * SCREEN_W + 134] == theme().warning);
+    const auto invitation = panel;
+    const auto reads = hardwareReads;
+    const auto fills = fillCount;
+    hardwareWords = {2, 3};
+    press('\n');
+    assert(coinScene.animFrames);
+    press('\n'); // Ignore repeat flips during the animation.
+    frames(CoinScene::ANIM_TOTAL);
+    assert(coinScene.hasResult && coinScene.isHeads && !coinScene.animFrames);
+    assert(hardwareReads == reads + 1 && panel != invitation);
+    press('\n');
+    frames(CoinScene::ANIM_TOTAL);
+    assert(coinScene.hasResult && !coinScene.isHeads && !coinScene.animFrames);
+    assert(hardwareReads == reads + 2 && hardwareWords.empty() && fillCount == fills);
+    cancel();
+    frames(10);
+    assert(scenes().active() == &menuScene);
+    press('\n');
+    frames(10);
+    assert(!coinScene.hasResult && panel == invitation && hardwareReads == reads + 2);
+    cancel();
+    frames(10);
+}
+
+void testRadioLoss() {
+    menuScene.menuList.setSelected(0);
+    const auto previous = fillCount;
+    press('\n');
+    frames(6);
+    assert(scenes().active() == &rngScene && fillCount == previous + 7);
+    // Interrupt the last block. No result may survive controller failure.
+    afterFill = [] { radioRunning = false; };
+    loop();
+    afterFill = nullptr;
+    loop();
+    assert(!radioRunning && fillCount == previous + 8);
+    assert(!running && scenes().empty() && Serial.sent.empty());
+    assert(M5Cardputer.Display.message == "RNG radio stopped");
+    assert(std::all_of(panel.begin(), panel.end(), [](auto b) { return b == 0; }));
+}
+} // namespace
+
+namespace CardGFX::HAL {
+bool init(uint8_t, uint8_t) { return panelAvailable; }
+void clear(uint16_t color) { panel.fill(color); }
+void pushRegion(int16_t x, int16_t y, uint16_t w, uint16_t h, const uint16_t* data) {
+    assert(x >= 0 && y >= 0 && x + w <= SCREEN_W && y + h <= SCREEN_H);
+    for (int i = 0; i < h; ++i)
+        std::copy_n(data + i * w, w, panel.begin() + (y + i) * SCREEN_W + x);
+}
+}
+
+int main() {
+    boot();
+    testInterface();
+    testCoin();
+    testRadioLoss();
+    std::puts("Firmware integration checks passed");
+}

@@ -1,14 +1,16 @@
 # CardGFX
 
-**Lightweight sprite-based UI framework for M5Stack Cardputer (ESP32-S3 / ST7789 240×135)**
+CardGFX provides widgets, keyboard input and scene management for the Cardputer's 240×135 display.
 
-CardGFX provides a composable widget system, dirty-rect rendering, scene management, and keyboard input handling — everything you need to build interactive apps on the Cardputer without wrestling with low-level display code.
+## Rendering
 
-## Design Principles
+CardGFX allocates one RGB565 framebuffer at startup. Each widget draws through a clipped view into that buffer. Use the canvas drawing methods within `onDraw()` and let the view expire when the callback returns. Rows of a view can be farther apart in memory than the widget width.
 
-- **Zero-flicker rendering** — Double-buffered sprites with dirty rectangle tracking. Only changed regions get pushed to the display.
-- **Composable widgets** — Flat widget system with function-pointer dispatch. No deep class hierarchies. Each widget owns a rectangular region and handles its own drawing and input.
-- **Memory-predictable** — Canvas pool with pre-allocated buffers. No dynamic allocation after init. Large buffers go to PSRAM, keeping SRAM free for application logic.
+The renderer transfers the bounding rectangle of the changed pixels. It sends full-width strips in one transfer and narrower regions one row at a time. Static frames generate no display traffic.
+
+- Call `markDirty()` when a custom widget changes.
+- Call `invalidateOverlay()` on each animation step and paint the old and new overlay area in `onDrawOverlay()`.
+- Call `invalidate()` to repaint the entire scene. Scene changes, theme changes and widget layout changes do this automatically.
 
 ## Architecture
 
@@ -17,7 +19,7 @@ Application Layer           ← Your game / app code
 Scene Manager               ← Screen states & transitions
 Widget System               ← Composable UI components
 Layout Engine + Theme       ← Positioning + visual config
-Canvas Layer                ← Sprite-backed drawing surfaces
+Canvas Layer                ← RGB565 framebuffer and clipped views
 Input Manager               ← Keyboard event routing
 Display HAL                 ← Wraps M5GFX / LovyanGFX
 ```
@@ -47,7 +49,7 @@ public:
 MyScene mainScene;
 
 void setup() {
-    CardGFX::init();
+    if (!CardGFX::init()) return;
     mainScene.setup();
     CardGFX::scenes().registerScene(&mainScene);
     CardGFX::scenes().push(&mainScene);
@@ -64,7 +66,7 @@ void loop() {
 |-------------|------------------------------------------|
 | `Label`     | Static/dynamic text with alignment       |
 | `TextInput` | Keyboard text entry with cursor + blink  |
-| `List`      | Scrollable vertical list with selection  |
+| `List`      | Scrollable list with selection. Use `setScale(2)` for larger text or `setScale(0)` for the theme font size. |
 | `Grid`      | 2D navigable grid (chessboard, menus)    |
 | `Modal`     | Overlay dialog with buttons              |
 | `StatusBar` | Slim bar with left/center/right segments |
@@ -72,7 +74,7 @@ void loop() {
 
 ## Theming
 
-Three built-in themes: `Themes::Dark`, `Themes::Light`, `Themes::HighContrast`. Create custom themes as static const `Theme` structs.
+The built-in themes are `Themes::Dark`, `Themes::Light` and `Themes::HighContrast`. Create custom themes as static const `Theme` structs.
 
 ```cpp
 CardGFX::setTheme(Themes::Dark);
@@ -80,33 +82,39 @@ CardGFX::setTheme(Themes::Dark);
 
 ## Scene Management
 
-Scenes use a push/pop stack. Pushing a modal pauses the scene underneath without destroying it.
+Scenes use a push/pop stack. A stack change calls `onExit()` on the outgoing scene and `onEnter()` on the incoming one. The panel clears and the new scene repaints from a clean background. Use `Transition::None` for sensitive screens. Optional slides and fades animate only the incoming scene against black.
 
 ```cpp
-CardGFX::scenes().push(&gameScene);          // Enter game
-CardGFX::scenes().push(&drawOfferModal);     // Overlay modal
-CardGFX::scenes().pop();                     // Return to game
+CardGFX::scenes().push(&gameScene);
+CardGFX::scenes().push(&settingsScene, Transition::SlideLeft);
+CardGFX::scenes().pop(Transition::SlideRight);
 ```
 
 ## Input
 
-The `InputManager` generates structured `InputEvent`s with key codes, modifiers, and auto-repeat. Key bindings route shortcuts before the focus chain.
+On the ADV, startup checks the TCA8418 matrix and key interrupt configuration. If `CardGFX::init()` fails, `CardGFX::initError()` gives the reason. The application can report that message on the display or serial console.
+
+Each frame processes input before tick callbacks. Key bindings run first, followed by the focused widget and the scene. A scene change discards the remaining queued events and cancels repeat. G0 and Fn + backtick both generate Escape. Simultaneous Escape sources produce a single press.
+
+Characters and navigation commands retain their initial mapping while held, even if a modifier is released first. Use `Mod::SHIFT_KEY` for Shift bindings to avoid the M5Cardputer driver's `SHIFT` macro.
+
+Arrow keys and the navigation shortcuts `;`, `.`, `,` and `/` repeat after 400 ms and at intervals of at least 80 ms. Repeat events carry no printable character. Selection, confirmation and cancellation require a fresh key press.
 
 ```cpp
 CardGFX::input().bind(Key::ESCAPE, Mod::NONE, 1, []() {
-    CardGFX::scenes().pop();
+    if (CardGFX::scenes().depth() > 1) CardGFX::scenes().pop();
     return true;
 });
 ```
 
 ## Grid Widget (The Chessboard)
 
-The `Grid` widget is the most powerful built-in. It handles cursor navigation, cell state flags (selected, highlighted, marked), and custom cell rendering via callback.
+The `Grid` widget handles cursor navigation, cell state flags (selected, highlighted, marked), and custom cell rendering via callback.
 
 ```cpp
 Grid board;
-board.setGridSize(8, 8);
 board.setCellSize(15, 15);
+board.setGridSize(8, 8);
 board.setCellRenderer([](Canvas& c, uint8_t col, uint8_t row,
                          int16_t cx, int16_t cy, uint8_t cw, uint8_t ch,
                          Grid::CellState state, const Theme& theme,
@@ -120,12 +128,13 @@ board.setOnAction([](uint8_t col, uint8_t row) {
 
 ## Memory Budget
 
-| Allocation                  | Size    | Location |
-|-----------------------------|---------|----------|
-| Main framebuffer (240×135)  | ~63 KB  | PSRAM    |
-| Widget scratch canvases     | ~8 KB   | SRAM     |
-| Widget state + scenes       | ~3 KB   | SRAM     |
-| Theme data                  | ~128 B  | Flash    |
+| Pixel storage | Size | Location |
+|---------------|------|----------|
+| Main framebuffer (240×135×2) | 64,800 bytes | SRAM by default |
+| Widget view | No extra pixels | Shares the framebuffer |
+| Transition scanline | 480 bytes | Stack during animation |
+
+Budget separately for widget state, callbacks and the M5 drivers. The optional `CanvasPool` allocates pixel storage on acquisition and frees it on release. The scene renderer does not use it. On boards with PSRAM, set `CARDGFX_USE_PSRAM=1` to allocate the framebuffer there. Check the return value of `CardGFX::init()` before use. Calling `shutdown()` clears the panel and wipes the framebuffer before releasing it.
 
 ## Installation
 
@@ -141,7 +150,7 @@ cardgfx/
 │   ├── cardgfx.cpp            # Main init/tick/shutdown
 │   ├── cardgfx_config.h       # Compile-time constants
 │   ├── cardgfx_hal.h/.cpp     # Display hardware abstraction
-│   ├── cardgfx_canvas.h/.cpp  # Sprite-backed drawing surfaces
+│   ├── cardgfx_canvas.h/.cpp  # RGB565 surfaces and clipped views
 │   ├── cardgfx_theme.h        # Theme structs + built-ins
 │   ├── cardgfx_layout.h/.cpp  # Box model + positioning
 │   ├── cardgfx_input.h/.cpp   # Keyboard + event routing

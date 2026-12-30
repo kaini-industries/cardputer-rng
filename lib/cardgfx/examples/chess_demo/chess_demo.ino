@@ -23,7 +23,6 @@ enum Piece : uint8_t {
 
 static bool isWhitePiece(uint8_t p) { return p >= W_KING && p <= W_PAWN; }
 static bool isBlackPiece(uint8_t p) { return p >= B_KING && p <= B_PAWN; }
-static bool isPiece(uint8_t p)      { return p != EMPTY; }
 
 // Piece characters for text rendering
 static const char* pieceChar(uint8_t p) {
@@ -317,7 +316,7 @@ static GameScene gameScene;
 
 void setup() {
     // Initialize CardGFX (display, input, framebuffer)
-    CardGFX::init(1, 128);
+    if (!CardGFX::init(1, 128)) return;
 
     // Setup and register the game scene
     gameScene.setup();

@@ -1,6 +1,8 @@
 #include "cardgfx_input.h"
 #include <M5Cardputer.h>
-#undef SHIFT  // Keyboard_def.h defines SHIFT as 0x80, conflicts with Mod::SHIFT
+#if __has_include(<utility/Adafruit_TCA8418/Adafruit_TCA8418_registers.h>)
+#include <utility/Adafruit_TCA8418/Adafruit_TCA8418_registers.h>
+#endif
 #include <cstring>
 
 namespace CardGFX {
@@ -10,194 +12,130 @@ InputManager::InputManager() {
     memset(m_keyPrevious, 0, sizeof(m_keyPrevious));
 }
 
+#ifdef TCA8418_REG_CFG
+static bool readKeyboardRegister(uint8_t reg, uint8_t& value) {
+    return M5Cardputer.In_I2C.readRegister(0x34, reg, &value, 1, 400000);
+}
+#endif
+
 bool InputManager::init() {
-    // Keyboard is initialized by M5Cardputer.begin()
+#ifdef TCA8418_REG_CFG
+    // The ADV reader's begin() returns void, even if device setup failed.
+    // Read back its 7x8 matrix and key interrupt enable without touching the FIFO.
+    if (M5.getBoard() == m5::board_t::board_M5CardputerADV) {
+        uint8_t rows = 0, columns = 0, config = 0;
+        return readKeyboardRegister(TCA8418_REG_KP_GPIO_1, rows) && rows == 0x7f &&
+               readKeyboardRegister(TCA8418_REG_KP_GPIO_2, columns) && columns == 0xff &&
+               readKeyboardRegister(TCA8418_REG_CFG, config) && (config & TCA8418_REG_CFG_KE_IEN);
+    }
+#endif
     return true;
 }
 
+static uint8_t navigationKey(uint8_t key) {
+    switch (key) {
+        case ';': case ':': return Key::UP;
+        case '.': case '>': return Key::DOWN;
+        case ',': case '<': return Key::LEFT;
+        case '/': case '?': return Key::RIGHT;
+        default: return key;
+    }
+}
+
 void InputManager::poll() {
-    // Save previous state
     memcpy(m_keyPrevious, m_keyCurrent, sizeof(m_keyCurrent));
-
-    // Update the M5 stack
-    M5Cardputer.update();
-
-    // Track BtnA (G0 side button) state for ESC
-    bool btnAHeld = M5Cardputer.BtnA.isHolding() || M5Cardputer.BtnA.wasPressed();
-    bool btnAPressed = M5Cardputer.BtnA.wasPressed();
-    bool btnAReleased = M5Cardputer.BtnA.wasReleased();
-
-    // No keyboard change — only process BtnA events
-    if (!M5Cardputer.Keyboard.isChange()) {
-        // Maintain BtnA ESC state even when keyboard is idle
-        if (btnAHeld) setKeyState(Key::ESCAPE, true);
-
-        if (btnAPressed) {
-            InputEvent evt;
-            evt.type = EventType::KeyDown;
-            evt.key = Key::ESCAPE;
-            evt.character = 0;
-            evt.modifiers = Mod::NONE;
-            pushEvent(evt);
-            m_repeatKey = Key::ESCAPE;
-            m_repeatTime = millis();
-            m_repeatActive = false;
-        } else if (btnAReleased) {
-            setKeyState(Key::ESCAPE, false);
-            InputEvent evt;
-            evt.type = EventType::KeyUp;
-            evt.key = Key::ESCAPE;
-            evt.character = 0;
-            evt.modifiers = Mod::NONE;
-            pushEvent(evt);
-            if (m_repeatKey == Key::ESCAPE) {
-                m_repeatKey = Key::NONE;
-                m_repeatActive = false;
-            }
-        }
-        return;
-    }
-
-    // Clear current state only when we have new data
     memset(m_keyCurrent, 0, sizeof(m_keyCurrent));
+    M5Cardputer.update();
+    const bool g0 = M5Cardputer.BtnA.isPressed();
 
-    if (M5Cardputer.Keyboard.isPressed()) {
-        Keyboard_Class::KeysState state = M5Cardputer.Keyboard.keysState();
+#ifdef TCA8418_REG_CFG
+    // The ADV reader consumes one FIFO event per update. Snapshot the remaining
+    // count while G0 is down so new events after release are accepted immediately.
+    // If the read fails, keep selections blocked and retry on the next frame.
+    m_queuedAtG0 = m_pendingAtG0 != 0;
+    if ((g0 || m_pendingAtG0 == UINT8_MAX) && M5.getBoard() == m5::board_t::board_M5CardputerADV) {
+        uint8_t count;
+        m_pendingAtG0 = readKeyboardRegister(TCA8418_REG_KEY_LCK_EC, count)
+                            ? count & 0x0f : UINT8_MAX;
+    } else if (m_pendingAtG0) {
+        --m_pendingAtG0;
+    }
+#endif
 
-        // Track modifier state
-        uint8_t modifiers = Mod::NONE;
-        if (state.shift) modifiers |= Mod::SHIFT;
-        if (state.fn)    modifiers |= Mod::FN;
-        if (state.opt)   modifiers |= Mod::OPT;
-
-        // Process each pressed key
-        for (auto key : state.word) {
-            if (key == 0) continue;
-
-            uint8_t keyCode = (uint8_t)key;
-            char    ch      = key;
-
-            // FN + key → navigation (Cardputer has no arrow/ESC keys)
-            if (modifiers & Mod::FN) {
-                uint8_t nav = Key::NONE;
-                switch (keyCode) {
-                    case '`': case '~': nav = Key::ESCAPE; break;
-                    case ';': case ':': nav = Key::UP;     break;
-                    case '.': case '>': nav = Key::DOWN;   break;
-                    case ',': case '<': nav = Key::LEFT;   break;
-                    case '/': case '?': nav = Key::RIGHT;  break;
+    // Keyboard.isChange() only reports changes in key count. Read the current
+    // set every frame so replacements and repeats work while that count is fixed.
+    const auto& state = M5Cardputer.Keyboard.keysState();
+    const uint8_t modifiers = (state.shift ? Mod::SHIFT_KEY : 0)
+                            | (state.fn ? Mod::FN : 0)
+                            | (state.opt ? Mod::OPT : 0)
+                            | (state.ctrl ? Mod::CTRL : 0)
+                            | (state.alt ? Mod::ALT : 0);
+    // isPressed() counts physical keys, including modifiers that produce no
+    // events. Releasing Ctrl or Shift can change a held key's character.
+    m_wasAllUp = allKeysUp();
+    m_heldCount = M5Cardputer.Keyboard.isPressed() + g0;
+    // M5Cardputer emits one word character per printable HID usage, in
+    // order. Ctrl/Shift change that character while the usage stays fixed.
+    auto character = state.word.begin();
+    uint8_t held[sizeof(m_keyByHid)]{};
+    for (auto hid : state.hid_keys) {
+        switch (hid) {
+            case 0x28: setKeyState(Key::ENTER, true); break;
+            case 0x29: setKeyState(Key::ESCAPE, true); break;
+            case 0x2A: setKeyState(Key::BACKSPACE, true); break;
+            case 0x2B: setKeyState(Key::TAB, true); break;
+            case 0x4F: setKeyState(Key::RIGHT, true); break;
+            case 0x50: setKeyState(Key::LEFT, true); break;
+            case 0x51: setKeyState(Key::DOWN, true); break;
+            case 0x52: setKeyState(Key::UP, true); break;
+            case 0x4C: setKeyState(Key::DEL, true); break;
+            default: {
+                if (hid < 0x04 || hid >= sizeof(held) || character == state.word.end()) break;
+                uint8_t key = *character++;
+                if (m_keyByHid[hid]) {
+                    key = m_keyByHid[hid];
+                } else if (state.fn) {
+                    key = (key == '`' || key == '~') ? Key::ESCAPE : navigationKey(key);
                 }
-                if (nav != Key::NONE) {
-                    keyCode = nav;
-                    ch = 0;
-                }
-            }
-
-            setKeyState(keyCode, true);
-
-            // Generate key down event if this is a new press
-            if (!getKeyState(m_keyPrevious, keyCode)) {
-                InputEvent evt;
-                evt.type = EventType::KeyDown;
-                evt.key = keyCode;
-                evt.character = (ch >= 32 && ch < 127) ? ch : 0;
-                evt.modifiers = modifiers;
-                pushEvent(evt);
-
-                // Start repeat tracking
-                m_repeatKey = keyCode;
-                m_repeatTime = millis();
-                m_repeatActive = false;
-            }
-        }
-
-        // Handle special/control keys from the hid_keys state
-        for (auto hid : state.hid_keys) {
-            uint8_t mapped = Key::NONE;
-            switch (hid) {
-                case 0x28: mapped = Key::ENTER;     break; // HID Enter
-                case 0x29: mapped = Key::ESCAPE;    break; // HID Escape
-                case 0x2A: mapped = Key::BACKSPACE; break; // HID Backspace
-                case 0x2B: mapped = Key::TAB;       break; // HID Tab
-                case 0x4F: mapped = Key::RIGHT;     break; // HID Right
-                case 0x50: mapped = Key::LEFT;      break; // HID Left
-                case 0x51: mapped = Key::DOWN;      break; // HID Down
-                case 0x52: mapped = Key::UP;        break; // HID Up
-                case 0x4C: mapped = Key::DEL;       break; // HID Delete
-                default: break;
-            }
-            if (mapped != Key::NONE) {
-                setKeyState(mapped, true);
-                if (!getKeyState(m_keyPrevious, mapped)) {
-                    InputEvent evt;
-                    evt.type = EventType::KeyDown;
-                    evt.key = mapped;
-                    evt.character = 0;
-                    evt.modifiers = modifiers;
-                    pushEvent(evt);
-
-                    m_repeatKey = mapped;
-                    m_repeatTime = millis();
-                    m_repeatActive = false;
-                }
+                held[hid] = key;
+                if (key) setKeyState(key, true);
+                break;
             }
         }
     }
+    memcpy(m_keyByHid, held, sizeof(held));
+    if (g0) setKeyState(Key::ESCAPE, true);
 
-    // Preserve BtnA ESC state after keyboard memset
-    if (btnAHeld) {
-        setKeyState(Key::ESCAPE, true);
-        if (btnAPressed) {
-            InputEvent evt;
-            evt.type = EventType::KeyDown;
-            evt.key = Key::ESCAPE;
-            evt.character = 0;
-            evt.modifiers = Mod::NONE;
-            pushEvent(evt);
-            m_repeatKey = Key::ESCAPE;
-            m_repeatTime = millis();
-            m_repeatActive = false;
-        }
-    } else if (btnAReleased) {
-        setKeyState(Key::ESCAPE, false);
+    const uint32_t now = millis();
+    // Both Escape sources share one bit. Prioritize cancellation over other
+    // keys pressed in this frame, including Enter and export confirmation.
+    if (isKeyPressed(Key::ESCAPE)) {
+        pushEvent({EventType::KeyDown, Key::ESCAPE, 0, modifiers});
+        cancelRepeat();
     }
-
-    // Generate KeyUp events for keys that were held last frame but not now
-    for (uint16_t i = 0; i < KEY_COUNT; i++) {
-        uint8_t k = (uint8_t)i;
-        if (getKeyState(m_keyPrevious, k) && !getKeyState(m_keyCurrent, k)) {
-            InputEvent evt;
-            evt.type = EventType::KeyUp;
-            evt.key = k;
-            evt.character = (k >= 32 && k < 127) ? (char)k : 0;
-            evt.modifiers = Mod::NONE;
-            pushEvent(evt);
-
-            if (m_repeatKey == k) {
-                m_repeatKey = Key::NONE;
+    for (uint16_t i = 1; i < KEY_COUNT; ++i) {
+        const auto key = (uint8_t)i;
+        const char ch = (key >= 32 && key < 127) ? (char)key : 0;
+        if (isKeyReleased(key)) {
+            pushEvent({EventType::KeyUp, key, ch, modifiers});
+            if (key == m_repeatKey) cancelRepeat();
+        } else if (key != Key::ESCAPE && isKeyPressed(key)) {
+            pushEvent({EventType::KeyDown, key, ch, modifiers});
+            const uint8_t nav = navigationKey(key);
+            if (nav == Key::LEFT || nav == Key::RIGHT || nav == Key::UP || nav == Key::DOWN) {
+                m_repeatKey = key;
+                m_repeatTime = now;
                 m_repeatActive = false;
             }
         }
     }
 
-    // Handle key repeat
-    if (m_repeatKey != Key::NONE && isKeyDown(m_repeatKey)) {
-        uint32_t now = millis();
-        uint32_t threshold = m_repeatActive
-                             ? KEY_REPEAT_RATE_MS
-                             : KEY_REPEAT_DELAY_MS;
-        if (now - m_repeatTime >= threshold) {
-            InputEvent evt;
-            evt.type = EventType::KeyRepeat;
-            evt.key = m_repeatKey;
-            evt.character = (m_repeatKey >= 32 && m_repeatKey < 127)
-                            ? (char)m_repeatKey : 0;
-            evt.modifiers = Mod::NONE;
-            pushEvent(evt);
-
-            m_repeatTime = now;
-            m_repeatActive = true;
-        }
+    const auto interval = m_repeatActive ? KEY_REPEAT_RATE_MS : KEY_REPEAT_DELAY_MS;
+    if (m_repeatKey && isKeyDown(m_repeatKey) && now - m_repeatTime >= interval) {
+        // Menu shortcuts like '.' retain their key code but never insert text on repeat.
+        pushEvent({EventType::KeyRepeat, m_repeatKey, 0, modifiers});
+        m_repeatTime = now;
+        m_repeatActive = true;
     }
 }
 
@@ -224,6 +162,10 @@ void InputManager::clearEvents() {
 
 bool InputManager::isKeyDown(uint8_t key) const {
     return getKeyState(m_keyCurrent, key);
+}
+
+bool InputManager::isOnlyKeyDown(uint8_t key) const {
+    return m_heldCount == 1 && isKeyDown(key);
 }
 
 bool InputManager::isKeyPressed(uint8_t key) const {

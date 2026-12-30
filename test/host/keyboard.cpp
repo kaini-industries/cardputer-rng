@@ -1,0 +1,236 @@
+#include "keyboard_fixture.h"
+
+namespace {
+void testStartup() {
+    auto& bus = M5Cardputer.In_I2C;
+    auto expectFailure = [] {
+        M5Cardputer.Display.message.clear();
+        setup();
+        assert(!running && !radioRunning && scenes().empty());
+        assert(M5Cardputer.Display.message == "Keyboard init failed");
+    };
+
+    std::puts("Simulating a missing keyboard (one driver error expected)");
+    bus.respond = false;
+    expectFailure();
+    assert(!keyboardInterrupt);
+    bus.respond = true;
+    // The driver does not propagate failures in these three writes.
+    for (int reg : {TCA8418_REG_KP_GPIO_1, TCA8418_REG_KP_GPIO_2, TCA8418_REG_CFG}) {
+        bus.registers[reg] = 0;
+        bus.failedWrite = reg;
+        expectFailure();
+    }
+    bus.failedWrite = -1;
+    setup();
+    assert(running && keyboardInterrupt && !CardGFX::initError());
+}
+
+void testModifierMapping() {
+    // Releasing Fn first used to produce a second Down via the period shortcut.
+    expectNoSend({fn, period, -fn, -period});
+    assert(menuScene.menuList.selected() == 1);
+    menuScene.menuList.setSelected(0);
+    expectNoSend({period, fn, -fn, -period});
+    assert(menuScene.menuList.selected() == 1);
+    menuScene.menuList.setSelected(0);
+
+    InputManager keys;
+    for (int mod : {shift, ctrl}) {
+        enqueue({mod, a, -mod, -a});
+        keys.poll();
+        assert(!keys.hasEvents());
+        keys.poll();
+        auto down = keys.nextEvent();
+        assert(down.isDown() && down.character == 'A');
+        assert(mod == shift ? down.hasShift() : down.hasCtrl());
+        keys.poll();
+        assert(keys.isOnlyKeyDown('A') && !keys.hasEvents());
+        keys.poll();
+        auto up = keys.nextEvent();
+        assert(up.isUp() && up.key == 'A' && !keys.hasEvents());
+
+        // A held letter stays lowercase if the modifier came later.
+        enqueue({a, mod, -mod, -a});
+        keys.poll();
+        assert(keys.nextEvent().character == 'a');
+        keys.poll();
+        keys.poll();
+        assert(keys.isOnlyKeyDown('a') && !keys.hasEvents());
+        keys.poll();
+        assert(keys.nextEvent().isUp() && keys.allKeysUp());
+    }
+
+    // Printable HID positions still line up with word[] around a control key.
+    enqueue({enter, a, shift, u, -enter, -a, -shift, -u});
+    constexpr uint8_t expected[] = {Key::ENTER, 'a', Key::NONE, 'U'};
+    for (auto type : {EventType::KeyDown, EventType::KeyUp}) {
+        for (auto key : expected) {
+            keys.poll();
+            const auto event = keys.nextEvent();
+            assert(key ? event.type == type && event.key == key : event.isNone());
+        }
+    }
+    assert(keys.allKeysUp() && !keys.hasEvents());
+}
+
+void testOverlappingReturn() {
+    expectNoSend({period, -period, enter, -enter});
+    assert(scenes().active() == &coinScene);
+    // The ADV delivers Enter one frame after Fn + backtick returns to the menu.
+    expectNoSend({fn, backtick, enter, -enter, -backtick, -fn});
+    assert(scenes().active() == &menuScene);
+
+    expectNoSend({period, -period, enter, -enter, enter, -enter});
+    for (int i = 0; i < DiceScene::ANIM_TOTAL; ++i) loop();
+    assert(scenes().active() == &diceScene && diceScene.hasResult && !diceScene.animFrames);
+    const auto reads = hardwareReads;
+    expectNoSend({space, enter, -enter, -space});
+    assert(diceScene.selectingDie && hardwareReads == reads);
+    // A fresh press immediately after Space comes up must still work.
+    expectNoSend({enter, -enter});
+    assert(diceScene.hasResult && !diceScene.selectingDie);
+
+    M5Cardputer.BtnA.pressed = true;
+    loop();
+    expectNoSend({enter, -enter});
+    assert(diceScene.selectingDie);
+    M5Cardputer.BtnA.pressed = false;
+    loop();
+    expectNoSend({fn, backtick, -backtick, -fn});
+    assert(scenes().active() == &menuScene);
+    menuScene.menuList.setSelected(0);
+}
+
+void testQueuedReturn() {
+    auto& bus = M5Cardputer.In_I2C;
+    auto& g0 = M5Cardputer.BtnA.pressed;
+    for (bool dice : {false, true}) {
+        menuScene.menuList.setSelected(dice ? 2 : 1);
+        expectNoSend({enter, -enter, enter, -enter});
+        for (int releases : {0, 1, 2}) {
+            for (int held : {1, 2, 3}) {
+                // The driver reads one event per frame. Enter can reach the
+                // newly focused list one or two frames after G0 went up.
+                if (releases == 2) {
+                    enqueue({fn, period, -period, -fn, enter, -enter});
+                } else if (releases == 1) {
+                    enqueue({period, -period, enter, -enter});
+                } else {
+                    enqueue({enter, -enter});
+                }
+                for (int i = 0; i < releases; ++i) loop();
+                const auto reads = hardwareReads;
+                for (int frame = 0; frame <= held || !bus.fifo.empty(); ++frame) {
+                    g0 = frame < held;
+                    const auto pending = bus.fifo.size();
+                    loop();
+                    assert(bus.fifo.size() == (pending ? pending - 1 : 0));
+                    assert(dice ? scenes().active() == &diceScene && diceScene.selectingDie
+                                : scenes().active() == &menuScene);
+                    assert(hardwareReads == reads && Serial.sent.empty());
+                }
+                // Immediately accept a new selection after the queue drains.
+                expectNoSend({enter, -enter});
+                if (!dice) expectNoSend({enter, -enter});
+                assert(dice ? scenes().active() == &diceScene && diceScene.hasResult
+                            : scenes().active() == &coinScene && coinScene.hasResult);
+            }
+        }
+
+        // With nothing pending, Enter on the very frame G0 comes up is fresh.
+        g0 = true;
+        loop();
+        g0 = false;
+        expectNoSend({enter, -enter});
+        assert(dice ? !diceScene.selectingDie : scenes().active() == &coinScene);
+        if (dice) expectNoSend({space, -space});
+        expectNoSend({fn, backtick, -backtick, -fn});
+        assert(scenes().active() == &menuScene);
+    }
+    menuScene.menuList.setSelected(0);
+}
+
+void testQueueBoundary() {
+    auto& bus = M5Cardputer.In_I2C;
+    menuScene.menuList.setSelected(1);
+    expectNoSend({enter, -enter});
+    for (bool failCount : {false, true}) {
+        // Fill all ten slots before Back. A single count read failure must
+        // neither leak a queued Enter nor prevent a later selection.
+        enqueue({enter, -enter, enter, -enter, enter, -enter, enter, -enter, enter, -enter});
+        bus.failNextCount = failCount;
+        M5Cardputer.BtnA.pressed = true;
+        loop();
+        M5Cardputer.BtnA.pressed = false;
+        loop();
+        assert(bus.fifo.size() == 8 && !bus.failNextCount);
+        // A fresh tap can arrive before the original queue has drained.
+        enqueue({enter, -enter}, true);
+        for (int i = 0; i < 8; ++i) {
+            loop();
+            assert(scenes().active() == &menuScene);
+        }
+        assert(bus.fifo.size() == 2);
+        loop();
+        assert(scenes().active() == &coinScene && !coinScene.hasResult);
+        loop();
+        assert(input().allKeysUp());
+    }
+    expectNoSend({fn, backtick, -backtick, -fn});
+    menuScene.menuList.setSelected(0);
+}
+
+void testConsent() {
+    assert(!fillCount);
+    expectNoSend({enter, -enter});
+    assert(fillCount == 1);
+    for (int i = 0; i < 7; ++i) loop();
+    assert(fillCount == 8 && fillBytes == KeySession::SIZE && Serial.sent.empty());
+
+    // The reader reports Y alone on frame three with N still queued.
+    expectNoSend({u, -u, y, n, -n, -y});
+    expectNoSend({u, -u, n, y, -y, -n});
+    expectNoSend({u, y, -u, -y});
+    for (int mod : {fn, ctrl, shift, opt, alt}) {
+        // Releasing Ctrl or Shift can remap a still-held 'U' to 'u'.
+        expectNoSend({mod, u, -mod, -u, y, -y});
+        expectNoSend({u, mod, -mod, -u, y, -y});
+        expectNoSend({u, -u, mod, -mod, y, -y});
+        expectNoSend({u, -u, mod, y, -y, -mod});
+        expectNoSend({u, -u, y, mod, -mod, -y});
+    }
+
+    enqueue({u, -u, y, -y});
+    for (int i = 0; i < 3; ++i) {
+        loop();
+        assert(Serial.sent.empty());
+    }
+    assert(M5Cardputer.Keyboard.isKeyPressed('y'));
+    loop();
+    assert(!M5Cardputer.Keyboard.isPressed() && Serial.sent.starts_with("--- KEY (OTP) ---\n"));
+    assert(Serial.sent.find("--- KEY (raw hex) ---") == std::string::npos);
+    for (int i = 0; i < 20; ++i) loop();
+    assert(Serial.sent.find("--- KEY (raw hex) ---") != std::string::npos);
+    Serial.sent.clear();
+    expectNoSend({y, -y});
+
+    // A G0 press on the release frame has priority over sending.
+    enqueue({u, -u, y, -y});
+    for (int i = 0; i < 3; ++i) loop();
+    M5Cardputer.BtnA.pressed = true;
+    loop();
+    assert(Serial.sent.empty() && scenes().active() == &menuScene);
+}
+}
+
+int main() {
+    testStartup();
+    testModifierMapping();
+    testOverlappingReturn();
+    testQueuedReturn();
+    testQueueBoundary();
+    testConsent();
+    CardGFX::shutdown();
+    std::puts("ADV keyboard checks passed");
+}

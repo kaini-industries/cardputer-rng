@@ -30,18 +30,20 @@ public:
     // ── Bounds ───────────────────────────────────────────────────
 
     const Bounds& bounds() const { return m_bounds; }
-    void setBounds(const Bounds& b) { m_bounds = b; markDirty(); }
+    void setBounds(const Bounds& b) { m_bounds = b; markLayoutDirty(); }
     void setPosition(int16_t x, int16_t y) {
-        m_bounds.x = x; m_bounds.y = y; markDirty();
+        m_bounds.x = x; m_bounds.y = y; markLayoutDirty();
     }
     void setSize(uint16_t w, uint16_t h) {
-        m_bounds.w = w; m_bounds.h = h; markDirty();
+        m_bounds.w = w; m_bounds.h = h; markLayoutDirty();
     }
 
     // ── Visibility ───────────────────────────────────────────────
 
     bool isVisible() const { return m_visible; }
-    void setVisible(bool v) { m_visible = v; markDirty(); }
+    void setVisible(bool v) {
+        if (m_visible != v) { m_visible = v; markLayoutDirty(); }
+    }
 
     // ── Focus ────────────────────────────────────────────────────
 
@@ -61,7 +63,9 @@ public:
 
     bool isDirty() const { return m_dirty; }
     void markDirty() { m_dirty = true; }
-    void clearDirty() { m_dirty = false; }
+    bool layoutDirty() const { return m_layoutDirty; }
+    void markLayoutDirty() { m_layoutDirty = true; markDirty(); }
+    void clearDirty() { m_layoutDirty = m_dirty = false; }
 
     // ── Lifecycle (override these) ───────────────────────────────
 
@@ -96,6 +100,7 @@ protected:
     bool     m_focusable = false;
     bool     m_focused   = false;
     bool     m_dirty     = true;
+    bool     m_layoutDirty = true;
 };
 
 // ── Focus Chain ──────────────────────────────────────────────────
@@ -121,6 +126,7 @@ public:
 
     /** Move focus to the next widget in the chain. */
     void focusNext();
+    void refresh();
 
     /** Move focus to the previous widget. */
     void focusPrev();

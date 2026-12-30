@@ -1,299 +1,251 @@
-#ifndef RNG_SCENE_H
-#define RNG_SCENE_H
+#pragma once
 
 #include <cardgfx.h>
-#include <Crypto.h>
-#include <SHA256.h>
-#include <RNG.h>
-#include <cstdlib>
-#include <cstring>
-#include "ble_printer.h"
+#include <cstdio>
+#include "key_session.h"
+#include "key_view.h"
+#include "usb_export.h"
 
-using namespace CardGFX;
-
-extern BlePrinter printer;
-
-// --- Shared RNG state (defined in main.cpp) ---
-extern SHA256 hashMachine;
-extern const int KEY_SIZE;
-extern bool keyReady;
-extern bool keyRngHashReady;
-extern bool resetRng;
-extern byte rngKey[];
-extern bool serialOutput;
-extern std::string rngStr;
-extern std::string otpStr;
-extern std::string bigBinStr;
-extern std::string keyHexStr;
-extern bool printEnabled;
-
-// --- Display state ---
-enum class DisplayMode { OTP, DIGITS, HEX_VIEW, BINARY };
-
-static constexpr int NORM_THRESHOLD = 250;
-static constexpr float NORM_DIVISOR = 250.0f;
-static constexpr int NORM_RANGE = 10;
-static constexpr int OTP_RANGE  = 50;
-
-// Matrix rain animation state
-static constexpr int RAIN_COLS = 40;
-static constexpr int RAIN_ROWS = 14;
-static constexpr int RAIN_Y_START = 12;
-static constexpr int RAIN_CELL_W = 6;
-static constexpr int RAIN_CELL_H = 8;
-
-struct RainColumn {
-    int8_t  headRow;
-    uint8_t speed;
-    uint8_t counter;
-    uint8_t length;
-};
-static RainColumn rainCols[RAIN_COLS];
-
-static void resetRainColumn(RainColumn& col, bool randomStart) {
-    col.headRow = randomStart ? -(rand() % RAIN_ROWS) : -(rand() % 6 + 1);
-    col.speed = 1 + (rand() % 3);
-    col.counter = 0;
-    col.length = 4 + (rand() % 7);
-}
-
-// --- Draw wrapped text using canvas built-in font ---
-static void drawWrappedText(Canvas& canvas, int16_t x, int16_t y,
-                            int16_t maxW, int16_t maxH,
-                            const char* text, uint16_t color, uint8_t scale) {
-    int charW = 6 * scale;
-    int lineH = 8 * scale;
-    int cols = maxW / charW;
-    if (cols <= 0) return;
-
-    size_t len = strlen(text);
-    char lineBuf[50];
-    int16_t curY = y;
-
-    for (size_t i = 0; i < len && curY + lineH <= y + maxH; ) {
-        size_t lineLen = (len - i < (size_t)cols) ? (len - i) : (size_t)cols;
-        if (lineLen > sizeof(lineBuf) - 1) lineLen = sizeof(lineBuf) - 1;
-        memcpy(lineBuf, text + i, lineLen);
-        lineBuf[lineLen] = '\0';
-        canvas.drawText(x, curY, lineBuf, color, scale);
-        curY += lineH;
-        i += lineLen;
-    }
-}
-
-// =====================================================================
-// RNG Scene
-// =====================================================================
-
-class RNGScene : public Scene {
+class RNGScene : public CardGFX::Scene {
 public:
-    StatusBar topBar;
-    Label entropyLabel;
-    Label hintLabel;
-    DisplayMode displayMode = DisplayMode::OTP;
-
     RNGScene() : Scene("rng") {}
 
+    void pollImu() { session.pollImu(); }
+
     void setup() {
-        topBar.setBounds({0, 0, SCREEN_W, 11});
-        topBar.setCenter("ENTROPY COLLECTION");
-        topBar.setDrawSeparator(true);
+        topBar.setBounds({0, 0, CardGFX::SCREEN_W, 11});
         addWidget(&topBar);
+        hint.setBounds({0, 124, CardGFX::SCREEN_W, 11});
+        hint.setAlign(CardGFX::Label::Align::Center);
+        addWidget(&hint);
+    }
 
-        entropyLabel.setBounds({0, 24, SCREEN_W, 14});
-        entropyLabel.setText("Shake to gather entropy");
-        entropyLabel.setAlign(Label::Align::Center);
-        entropyLabel.setColor(CardGFX::theme().fgSecondary);
-        addWidget(&entropyLabel);
+    void onEnter() override { start(); }
 
-        hintLabel.setBounds({0, 124, SCREEN_W, 11});
-        hintLabel.setText("Jiggle for faster collection");
-        hintLabel.setAlign(Label::Align::Center);
-        hintLabel.setColor(CardGFX::theme().fgSecondary);
-        addWidget(&hintLabel);
+    void onExit() override {
+        cancelUsb();
+        session.clear();
+        topBar.setLeft("");
+        topBar.setRight("");
+    }
 
-        for (int i = 0; i < RAIN_COLS; i++) {
-            resetRainColumn(rainCols[i], true);
+    void onTick(uint32_t) override {
+        if (session.status() == State::Generating) {
+            session.tick();
+            if (session.status() == State::Ready) {
+                const uint8_t* fp = session.digestPrefix();
+                char text[9];
+                snprintf(text, sizeof(text), "%02X%02X%02X%02X", fp[0], fp[1], fp[2], fp[3]);
+                topBar.setLeft(text);
+                clean(text);
+                showPage();
+            } else if (session.status() == State::Unavailable) {
+                showUnavailable();
+            } else {
+                invalidateOverlay();
+            }
+            return;
+        }
+        if (session.status() != State::Ready) return;
+        if (usb == Usb::Notice) {
+            if (uint32_t(millis() - statusStart) >= 2500) showPage();
+        } else if (usb == Usb::Sending) {
+            sendUsb();
+        } else if (usb != Usb::Idle) {
+            updateUsbPrompt();
         }
     }
 
-    void onEnter() override {
-        // Reset state when entering from menu
-        keyReady = false;
-        keyRngHashReady = false;
-        resetRng = true;
-        displayMode = DisplayMode::OTP;
-        setGatheringState();
-    }
-
-    void onTick(uint32_t dt_ms) override {
-        if (!keyReady) {
-            for (int i = 0; i < RAIN_COLS; i++) {
-                rainCols[i].counter++;
-                if (rainCols[i].counter >= rainCols[i].speed) {
-                    rainCols[i].headRow++;
-                    rainCols[i].counter = 0;
-                    if (rainCols[i].headRow > RAIN_ROWS + rainCols[i].length) {
-                        resetRainColumn(rainCols[i], false);
-                    }
-                }
-            }
-            if (RNG.available(sizeof(rngKey))) {
-                RNG.rand(rngKey, sizeof(rngKey));
-                keyReady = true;
-            }
-            topBar.markDirty();
-        }
-    }
-
-    bool onInput(const InputEvent& event) override {
-        if (!event.isDown()) return false;
-
-        // ESC returns to menu
-        if (event.key == Key::ESCAPE) {
-            CardGFX::scenes().pop(Transition::SlideRight);
+    bool onInput(const CardGFX::InputEvent& event) override {
+        using namespace CardGFX;
+        if (!event.isDown() && !event.isRepeat()) return false;
+        const auto key = event.key;
+        if (event.isDown() && key == Key::ESCAPE) {
+            scenes().pop(Transition::None);
             return true;
         }
-
-        if (keyRngHashReady) {
-            if (event.key == Key::ENTER) {
-                keyReady = false;
-                keyRngHashReady = false;
-                resetRng = true;
-                displayMode = DisplayMode::OTP;
-                RNG.destroy();
-                setGatheringState();
-                return true;
-            }
-            if (event.key == Key::SPACE) {
-                switch (displayMode) {
-                    case DisplayMode::OTP:      displayMode = DisplayMode::DIGITS;   break;
-                    case DisplayMode::DIGITS:   displayMode = DisplayMode::HEX_VIEW; break;
-                    case DisplayMode::HEX_VIEW: displayMode = DisplayMode::BINARY;   break;
-                    case DisplayMode::BINARY:   displayMode = DisplayMode::OTP;      break;
-                }
-                updateKeyDisplayWidgets();
-                return true;
-            }
-            if (printEnabled && (event.key == 'p' || event.key == 'P')) {
-                if (printer.isReady()) {
-                    const char* data = nullptr;
-                    const char* title = nullptr;
-                    switch (displayMode) {
-                        case DisplayMode::OTP:      data = otpStr.c_str();    title = "OTP Key";    break;
-                        case DisplayMode::DIGITS:   data = rngStr.c_str();    title = "Digits";     break;
-                        case DisplayMode::HEX_VIEW: data = keyHexStr.c_str(); title = "Hex Key";    break;
-                        case DisplayMode::BINARY:   data = bigBinStr.c_str(); title = "Binary Key"; break;
-                    }
-                    printer.print(data, title);
-                } else if (printer.state() == BlePrinter::State::Idle) {
-                    printer.scanAndConnect();
-                }
-                return true;
-            }
+        if (session.status() == State::Generating) return false;
+        if (usb == Usb::Sending && event.isDown() && (key == 'n' || key == 'N')) {
+            cancelUsb();
+            usbNotice(port.blocked() ? "USB stopped. Restart to retry" : "USB stopped");
+            return true;
         }
-        return false;
+        // Evaluate the full keyboard state in onTick, after G0 has priority.
+        if (usb != Usb::Idle && usb != Usb::Notice) return true;
+        if (event.isDown() && key == Key::ENTER) {
+            start();
+            return true;
+        }
+        if (session.status() != State::Ready) return false;
+        if (event.isDown() && key == Key::SPACE) {
+            mode = static_cast<DisplayMode>((static_cast<unsigned>(mode) + 1) % 4);
+            page = 0;
+        } else if (key == Key::LEFT || key == Key::UP || key == ',' || key == ';') {
+            if (page > 0) --page;
+        } else if (key == Key::RIGHT || key == Key::DOWN || key == '/' || key == '.') {
+            if (page + 1 < view().pages()) ++page;
+        } else if (event.isDown() && (key == 'u' || key == 'U')) {
+            if (!input().isOnlyKeyPressed(key)) return true;
+            if (port.request()) {
+                usb = Usb::ReleaseU;
+                usbKey = key;
+                statusStart = millis();
+                hint.setText("Release U for USB prompt");
+            } else {
+                usbNotice(port.blocked() ? "USB disabled until restart"
+                                         : "Open USB monitor, then retry U");
+            }
+            return true;
+        } else {
+            return false;
+        }
+        showPage();
+        return true;
     }
 
-    void onDrawOverlay(Canvas& fb, const Theme& theme) override {
-        if (!keyReady) {
-            fb.fillRect(0, 12, SCREEN_W, SCREEN_H - 12, theme.bgPrimary);
-
-            char glyph[2] = {0, 0};
-            static const char hexChars[] = "0123456789ABCDEF";
-
-            for (int col = 0; col < RAIN_COLS; col++) {
-                int16_t x = col * RAIN_CELL_W;
-                int head = rainCols[col].headRow;
-                int len = rainCols[col].length;
-
-                for (int d = 0; d <= len; d++) {
-                    int row = head - d;
-                    if (row < 0 || row >= RAIN_ROWS) continue;
-
-                    int16_t y = RAIN_Y_START + row * RAIN_CELL_H;
-                    glyph[0] = hexChars[rand() % 16];
-
-                    uint8_t brightness;
-                    if (d == 0) {
-                        brightness = 255;
-                    } else {
-                        brightness = 200 - (d * 180 / len);
-                    }
-                    uint16_t color = HAL::rgb565(d == 0 ? brightness / 2 : 0, brightness, 0);
-                    fb.drawText(x, y, glyph, color, 1);
+    void onDrawOverlay(CardGFX::Canvas& fb, const CardGFX::Theme& theme) override {
+        fb.fillRect(0, 11, CardGFX::SCREEN_W, 113, theme.bgPrimary);
+        if (session.status() == State::Ready) {
+            auto current = view();
+            KeyView::Row line;
+            for (size_t i = 0; i < KeyView::ROWS; ++i) {
+                if (!current.row(page * KeyView::ROWS + i, line)) {
+                    if (i == 0) centered(fb, 60, "No accepted decimal values", theme.fgSecondary);
+                    break;
                 }
+                fb.drawText(4, 15 + 8 * i, line,
+                            mode == DisplayMode::HEX_VIEW ? theme.fgPrimary : theme.accent, 1);
             }
-        }
-
-        if (keyRngHashReady) {
-            fb.fillRect(0, 12, SCREEN_W, SCREEN_H - 23, theme.bgPrimary);
-
-            switch (displayMode) {
-                case DisplayMode::OTP:
-                    drawWrappedText(fb, 4, 14, SCREEN_W - 8, 108,
-                                    otpStr.c_str(), theme.accent, 1);
-                    break;
-                case DisplayMode::DIGITS:
-                    drawWrappedText(fb, 4, 14, SCREEN_W - 8, 108,
-                                    rngStr.c_str(), theme.accent, 1);
-                    break;
-                case DisplayMode::HEX_VIEW:
-                    drawWrappedText(fb, 4, 14, SCREEN_W - 8, 108,
-                                    keyHexStr.c_str(), theme.fgPrimary, 1);
-                    break;
-                case DisplayMode::BINARY:
-                    drawWrappedText(fb, 2, 14, SCREEN_W - 4, 108,
-                                    bigBinStr.c_str(), theme.success, 1);
-                    break;
-            }
-
-            // Printer status overlay
-            if (printEnabled) {
-                const char* printerStatus = printer.statusText();
-                if (printerStatus) {
-                    int16_t sw = strlen(printerStatus) * 6;
-                    int16_t sx = (SCREEN_W - sw) / 2;
-                    fb.fillRect(sx - 2, 112, sw + 4, 10, theme.bgPrimary);
-                    fb.drawText(sx, 112, printerStatus, theme.fgSecondary, 1);
-                }
-            }
+            clean(line);
+        } else if (session.status() == State::Generating) {
+            drawProgress(fb, theme);
+        } else if (session.status() == State::Unavailable) {
+            centered(fb, 52, "ESP32-S3 hardware RNG unavailable", theme.warning);
+            centered(fb, 74, "No key generated", theme.fgPrimary);
         }
     }
 
-    void setGatheringState() {
+private:
+    using State = KeySession::State;
+    KeySession session;
+    CardGFX::StatusBar topBar;
+    CardGFX::Label hint;
+    DisplayMode mode = DisplayMode::OTP;
+    size_t page = 0;
+    enum class Usb { Idle, ReleaseU, AwaitY, ReleaseY, Sending, Notice };
+    UsbExport port;
+    Usb usb = Usb::Idle;
+    uint8_t usbKey = 0;
+    uint32_t statusStart = 0;
+
+    void start() {
+        cancelUsb();
+        session.start();
+        mode = DisplayMode::OTP;
+        page = 0;
         topBar.setLeft("");
-        topBar.setCenter("ENTROPY COLLECTION");
         topBar.setRight("");
-        entropyLabel.setVisible(true);
-        hintLabel.setVisible(false);
+        if (session.status() == State::Unavailable) return showUnavailable();
+        topBar.setCenter("GENERATING KEY");
+        hint.setText("[G0]Cancel");
+        invalidate();
     }
 
-    void setKeyReadyState(const uint8_t* hash = nullptr) {
-        topBar.setCenter("KEY GENERATED");
-        if (hash) {
-            char fp[10];
-            snprintf(fp, sizeof(fp), "%02X%02X%02X%02X", hash[0], hash[1], hash[2], hash[3]);
-            topBar.setLeft(fp);
-        }
-        entropyLabel.setVisible(false);
-        hintLabel.setText(printEnabled
-            ? "[ENT]Reset [SPC]View [P]rint [G0]Menu"
-            : "[ENT]Reset [SPC]View [G0]Menu");
-        hintLabel.setVisible(true);
-        updateKeyDisplayWidgets();
+    void showUnavailable() {
+        topBar.setCenter("RNG UNAVAILABLE");
+        hint.setText("[ENT]Retry  [G0]Menu");
+        invalidate();
     }
 
-    void updateKeyDisplayWidgets() {
-        switch (displayMode) {
-            case DisplayMode::OTP:      topBar.setRight("OTP");    break;
-            case DisplayMode::DIGITS:   topBar.setRight("DIGITS"); break;
-            case DisplayMode::HEX_VIEW: topBar.setRight("HEX");    break;
-            case DisplayMode::BINARY:   topBar.setRight("BINARY"); break;
+    KeyView view() const { return KeyView(session.data(), KeySession::SIZE, mode); }
+
+    void cancelUsb() {
+        // End the request even when a disconnect made the port test false.
+        port.cancel();
+        usb = Usb::Idle;
+    }
+
+    void showPage() {
+        cancelUsb();
+        const auto current = view();
+        char pages[12];
+        snprintf(pages, sizeof(pages), "%u/%u", unsigned(page + 1), unsigned(current.pages()));
+        char label[20];
+        snprintf(label, sizeof(label), "%s%s", current.name(), session.usedImu() ? " +IMU" : "");
+        topBar.setCenter(label);
+        topBar.setRight(pages);
+        hint.setText("[,/]Page [SPC]View [U]USB [ENT]New G0");
+        invalidate();
+    }
+
+    static void centered(CardGFX::Canvas& fb, int y, const char* msg, uint16_t color) {
+        fb.drawText((CardGFX::SCREEN_W - fb.textWidth(msg, 1)) / 2, y, msg, color, 1);
+    }
+
+    void drawProgress(CardGFX::Canvas& fb, const CardGFX::Theme& theme) const {
+        constexpr int blocks = KeySession::SIZE / KeySession::BLOCK_SIZE;
+        constexpr int width = 20, gap = 4;
+        constexpr int left = (CardGFX::SCREEN_W - blocks * (width + gap) + gap) / 2;
+        const int done = session.completedBlocks();
+
+        centered(fb, 34, session.usedImu() ? "ESP32-S3 hardware RNG + IMU"
+                                          : "ESP32-S3 hardware RNG", theme.fgSecondary);
+        char progress[24];
+        snprintf(progress, sizeof(progress), "%u / %u bytes",
+                 unsigned(done * KeySession::BLOCK_SIZE), unsigned(KeySession::SIZE));
+        fb.drawText((CardGFX::SCREEN_W - fb.textWidth(progress, 2)) / 2, 54,
+                    progress, theme.fgPrimary, 2);
+        for (int i = 0; i < blocks; ++i) {
+            fb.fillRect(left + i * (width + gap), 84, width, 9,
+                        i < done ? theme.accent : theme.border);
         }
-        topBar.markDirty();
-        hintLabel.markDirty();
+    }
+
+    void updateUsbPrompt() {
+        const auto& keys = CardGFX::input();
+        if (!port || uint32_t(millis() - statusStart) >= 10000) {
+            showPage();
+            return;
+        }
+        if (usb == Usb::AwaitY) {
+            if (keys.allKeysUp()) return;
+            if (!keys.isOnlyKeyPressed('y') && !keys.isOnlyKeyPressed('Y')) {
+                showPage();
+                return;
+            }
+            usbKey = keys.isKeyDown('y') ? 'y' : 'Y';
+            usb = Usb::ReleaseY;
+            hint.setText("Release Y to send FULL key  [N]Cancel");
+            return;
+        }
+
+        // The ADV reports just one queued event per frame. A second key or
+        // modifier may appear after Y-down. Require an uninterrupted hold
+        // followed by a clean release of the same key.
+        if (keys.isOnlyKeyDown(usbKey)) return;
+        if (!keys.allKeysUp() || !keys.isKeyReleased(usbKey)) {
+            showPage();
+        } else if (usb == Usb::ReleaseU) {
+            usb = Usb::AwaitY;
+            hint.setText("Send FULL key to USB? [Y]Yes [N]No");
+        } else if (usb == Usb::ReleaseY) {
+            usb = Usb::Sending;
+            hint.setText("Sending USB...  [N]Stop  [G0]Menu");
+            sendUsb();
+        }
+    }
+
+    void usbNotice(const char* message) {
+        hint.setText(message);
+        usb = Usb::Notice;
+        statusStart = millis();
+    }
+
+    void sendUsb() {
+        const auto result = port.send(session.data(), KeySession::SIZE);
+        if (result == UsbExport::Result::Complete) usbNotice("USB write complete");
+        if (result == UsbExport::Result::Failed)
+            usbNotice(port.blocked() ? "USB incomplete. Restart to retry"
+                                     : "USB export incomplete");
     }
 };
-
-#endif // RNG_SCENE_H

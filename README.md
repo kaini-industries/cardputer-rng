@@ -1,225 +1,124 @@
 # Cardputer ADV RNG
 
-A hardware true random number generator and cryptographic key display for the M5Stack Cardputer ADV (ESP32-S3). Generates 256-byte (2048-bit) keys from multiple physical entropy sources and displays them in four formats on the built-in 240x135 TFT screen.
+[![Cardputer ADV firmware](https://github.com/kaini-industries/cardputer-rng/actions/workflows/firmware.yml/badge.svg?branch=main)](https://github.com/kaini-industries/cardputer-rng/actions/workflows/firmware.yml)
 
-## Features
+Flip a coin, roll a d100, or explore a 256-byte random key on a stock [M5Stack Cardputer ADV](https://docs.m5stack.com/en/core/Cardputer-Adv). The app runs on battery using the ESP32-S3 hardware random number generator and the built-in BMI270 motion sensor. No wiring, network connection, or shaking required.
 
-- **True random key generation** from hardware entropy (no pseudo-random fallback)
-- **5 transistor noise sources** on GPIO pins G3, G4, G5, G6, G13
-- **IMU entropy mixing** -- accelerometer and gyroscope data continuously hashed into the entropy pool
-- **4 display modes** -- OTP pairs, normalized digits, hex dump, binary
-- **SHA256 key fingerprint** displayed in the status bar for visual verification
-- **Coin flip** -- true random coin toss using hardware RNG with animated flip
-- **Dice roller** -- roll d4, d6, d8, d10, d12, d20, or d100 with scramble animation and unbiased rejection sampling
-- **Menu-driven UI** built on the custom CardGFX framework
-- **Serial output** of generated keys in all formats
+[Download the project with firmware](https://github.com/kaini-industries/cardputer-rng/archive/refs/heads/main.zip) · [Install](#install) · [Controls](#controls) · [Build and test](#build-and-test)
 
-## Hardware Requirements
+![Cardputer ADV main menu, gold mystery coin, and seven dice choices](docs/images/adv-games.png)
 
-- [M5Stack Cardputer](https://shop.m5stack.com/products/m5stack-cardputer-kit-w-m5stamps3) (ESP32-S3, ST7789 240x135 display, built-in keyboard)
-- 5x transistor noise circuits wired to GPIO pins G3, G4, G5, G6, G13
+[See all 12 simulated screens](docs/images/adv-screens.png), rendered from the 240 × 135 framebuffer with test data.
 
-See [`lib/TransistorNoiseSource/transistor_noise_source.png`](lib/TransistorNoiseSource/transistor_noise_source.png) for the circuit diagram (Rob Seward's transistor-based noise source design).
+> [!WARNING]
+> **Upgrading from v0.2?** Leave the expansion bus disconnected. The old transistor circuit can exceed the [ESP32-S3 GPIO voltage limit](https://docs.espressif.com/projects/esp-faq/en/latest/hardware-related/hardware-design.html#what-is-the-voltage-tolerance-of-gpios-of-esp-chips). Power off the board and unplug USB before removing any old wiring.
 
-## Getting Started
+## Install
 
-### Prerequisites
+This build targets the **Cardputer ADV only**. Back up anything you want to keep on the board before changing firmware. The old CoreS3 build used a different partition layout.
 
-- [PlatformIO](https://platformio.org/) (CLI or VSCode extension)
+1. Download and extract the project ZIP. Open [`bin/cardputer-adv/`](bin/cardputer-adv/) in a terminal. Keep the four images, [manifest](bin/cardputer-adv/manifest.json), and [checksums](bin/cardputer-adv/SHA256SUMS) together.
+2. Connect the ADV with a USB data cable. If it doesn't enter [download mode](https://docs.m5stack.com/en/core/Cardputer-Adv#download-mode), switch it off, hold **G0** while connecting USB, then release G0 once it powers up.
+3. With [esptool 5](https://docs.espressif.com/projects/esptool/en/latest/esp32s3/esptool/basic-commands.html) installed, replace `PORT` with the ADV's serial port and flash the matching image set.
 
-### Build & Upload
-
-```bash
-# Build
-pio run
-
-# Upload to device
-pio run --target upload
-
-# Open serial monitor (115200 baud)
-pio device monitor
+```sh
+shasum -a 256 -c SHA256SUMS && \
+esptool --chip esp32s3 --port PORT write-flash 0x0 bootloader.bin 0x8000 partitions.bin 0xe000 boot_app0.bin 0x10000 firmware.bin
 ```
 
-## Usage
+On Linux, replace `shasum -a 256` with `sha256sum`. Flashing starts only if all checksums pass. If any check fails, download the package again before flashing. Reset the ADV with G0 released to open the menu.
 
-### Navigation
+Prefer PlatformIO? Follow [Build and test](#build-and-test), then run `pio run -e cardputer-adv -t upload` from the project root.
 
-1. **Boot** -- the device starts at the main menu
-2. Select **Generate Key**, **Flip a Coin**, or **Roll Dice** and press **ENTER**
+## Controls
 
-**Generate Key:**
+Use **`;`** to move up and **`.`** to move down. Hold either key to repeat. **Enter** selects an item. **G0** or **Fn + backtick** goes back.
 
-3. The entropy collection screen appears with a Matrix rain animation
-4. **Shake the device** to accelerate entropy gathering (IMU data is mixed into the pool)
-5. Once enough entropy is collected, the key is generated automatically
-6. Use **SPACE** to cycle through display modes
-7. Press **ENTER** to reset and generate a new key
-8. Press **ESC** to return to the menu
+| Screen | What to do |
+| --- | --- |
+| Flip a Coin | Press **Enter** to flip the gold question-mark coin. Press again for another flip. |
+| Roll Dice | Select d4, d6, d8, d10, d12, d20, or d100. **Enter** rolls again. **Space** or **G0** returns to the die picker. |
+| Generate Key | Generation starts immediately. **G0** cancels and clears the partial result. |
+| Key display | **Space** changes format. **Comma** and **slash** change pages. **Enter** replaces the result. **G0** clears it and returns to the menu. |
+| USB export | Press and release **U** alone, then **Y** alone to confirm. **N** cancels or stops. **G0** stops and exits. |
 
-**Flip a Coin:**
+The menu and die picker ignore Enter presses already queued when you press G0. Release G0 before making a new selection.
 
-3. Press **ENTER** to flip -- an animated coin spin reveals a random Heads or Tails result
-4. Press **ENTER** again to flip another coin
-5. Press **ESC** to return to the menu
+## Reading a result
 
-**Roll Dice:**
+The eight hex characters at the top are a short fingerprint, the first four bytes of SHA-256 over the whole result. Switch views and the fingerprint stays the same. **`+IMU`** means at least one fresh accelerometer or gyroscope report contributed. Even a stationary board can supply fresh reports.
 
-3. Select a die type (d4, d6, d8, d10, d12, d20, d100) from the list
-4. The roll plays a number scramble animation before revealing the result
-5. Press **ENTER** to re-roll the same die, or **SPACE** to pick a different die
-6. Press **ESC** to return to die selection, or again to return to the menu
+| View | How to read it | Pages |
+| --- | --- | --- |
+| OTP | Two-digit groups from 00 to 49. Each accepted byte is divided by 5 and rounded down. | 1–2 |
+| Digits | A digit from 0 to 9. Each accepted byte is divided by 25 and rounded down. | 1 |
+| Hex | Two hexadecimal characters per byte, in order. | 2 |
+| Binary | Four groups of eight bits per row, most significant bit first. | 5 |
 
-### Key Bindings
+OTP and Digits skip bytes 250–255. Several input values map to each decimal output. **Hex and Binary preserve all 256 bytes.**
 
-**Main Menu:**
+## USB export
 
-| Key | Action |
-|-----|--------|
-| UP / DOWN | Navigate menu items |
-| ENTER | Select item |
+The result stays on the ADV by default. Open a trusted USB serial monitor at 115200 baud with DTR enabled. For example, run `pio device monitor -b 115200`. The port may change after flashing.
 
-**Key Display (after generation):**
+Press and release **U**, then press and release **Y** within ten seconds. The app sends the **entire key in all four formats** regardless of the displayed page. The text uses LF line endings, continuous binary digits, and 32 bytes per line of compact hex.
 
-| Key | Action |
-|-----|--------|
-| SPACE | Cycle display mode: OTP -> Digits -> Hex -> Binary |
-| ENTER | Reset entropy and generate a new key |
-| P | Print key via BLE printer |
-| ESC | Return to menu |
+- Press **N** to stop and keep the result on screen or **G0** to leave. Stopping cannot recall bytes already sent. Monitor logs and copies on the computer can persist.
+- A reset, disconnect, suspend, USB setup request, or expired prompt cancels confirmation. Retry with a fresh U and Y. A retry after a partial row starts on a new line.
+- During transfer, the app checks input between batches. It checks for a stalled packet after 250 ms and limits the full transfer to ten seconds. A successful local write cannot confirm receipt.
+- If a packet remains stuck, the app detaches USB and disables export until restart. The controller may retain that packet in RAM. Restarting clears it and the current result.
 
-**Coin Flip:**
+## How randomness works
 
-| Key | Action |
-|-----|--------|
-| ENTER | Flip the coin |
-| ESC | Return to menu |
+**Coin and dice.** A flip takes one bit from `esp_random()`. Dice use rejection sampling so each face has the same number of accepted input values. The roll is decided before the scramble animation. Neither game depends on motion.
 
-**Dice Roller:**
+**Key generation.** [Startup](src/main.cpp) checks the board, display, framebuffer, and keyboard. It enables the Bluetooth controller with modem sleep disabled to keep the [ESP32-S3 hardware RNG's radio source](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/system/random.html) active. The app does not scan, advertise, pair, or send keys over Bluetooth.
 
-| Key | Action |
-|-----|--------|
-| UP / DOWN | Select die type |
-| ENTER | Roll selected die (or re-roll) |
-| SPACE | Change die type (after rolling) |
-| ESC | Back to die selection / menu |
+[KeySession](src/key_session.h) polls the IMU on every screen. It hashes fresh sensor flags and the corresponding X, Y, and Z readings. Each request draws eight 32-byte blocks from `esp_fill_random()`, one per frame. When motion data is available, HMAC-SHA256 combines the new block as the key with the accumulated motion digest as the message. Each digest is used once. Without fresh reports, the app keeps the new hardware block directly.
 
-### Display Modes
+The app displays a result only after all eight blocks finish. Cancelling, leaving, or regenerating clears the previous key and fingerprint. If the radio controller stops, the app clears the key and halts. The app does not intentionally save results to flash. A system crash dump could contain fragments of data in memory.
 
-| Mode | Format | Description |
-|------|--------|-------------|
-| **OTP** | `38 07 42 15` | Space-separated digit pairs in range 00-49 |
-| **Digits** | `3807421539` | Continuous single-digit string (0-9) |
-| **Hex** | `A2 B4 C7 FF` | Raw 256-byte hex dump |
-| **Binary** | `10100010...` | Full 2048-bit binary representation |
+**Treat generated keys as experimental.** The 2,048-bit output length describes the size of a result. Physical entropy has not been measured, and the app assigns no entropy estimate to motion.
 
-**Normalization (OTP and Digits modes):** Raw bytes with values >= 250 are discarded to maintain a uniform distribution. Remaining bytes (0-249) are mapped into the target range -- 0-49 for OTP pairs, 0-9 for single digits.
+## Build and test
 
-### Status Bar
+Use Python 3.11, PlatformIO Core 6.1.18, and Clang with C++20 and sanitizer support. Run these commands from the project root on macOS or Linux.
 
-When a key is generated, the status bar shows:
-
-- **Left:** SHA256 fingerprint of the key (first 4 bytes, e.g. `A2B4C7FF`)
-- **Center:** `KEY GENERATED`
-- **Right:** Current display mode (`OTP`, `DIGITS`, `HEX`, `BINARY`)
-
-### Serial Output
-
-On each key generation, the full key is output over USB serial (115200 baud) in all four formats:
-
-```
---- KEY (OTP) ---
-38 07 42 15 ...
---- KEY (normalized digits) ---
-380742153948...
---- KEY (binary) ---
-1010001010110100...
---- KEY (raw hex) ---
-A2B4C7FF...  (32 bytes per line)
+```sh
+python3.11 -m venv .venv
+source .venv/bin/activate
+python -m pip install platformio==6.1.18
+pio run -e cardputer-adv
+python tools/test_host.py
+python -m unittest discover -s test -p 'test_firmware.py' -v
+python tools/verify_firmware.py
+python tools/verify_firmware.py bin/cardputer-adv
 ```
 
-## How It Works
+[PlatformIO](platformio.ini) uses the StampS3 profile with the ADV display, 8 MB flash, `default_8MB.csv`, and no PSRAM. The [CardGFX renderer](lib/cardgfx/README.md) allocates one 64,800-byte RGB565 framebuffer in internal RAM.
 
-### Entropy Sources
+After changing firmware sources, rebuild with PlatformIO. Run `python tools/verify_firmware.py --package bin/cardputer-adv` to refresh the checked-in package, then verify that directory again. The verifier compares an embedded digest of the build inputs with the current source tree. [GitHub Actions](.github/workflows/firmware.yml) runs the host tests, builds the firmware, checks both packages, and uploads the build with its Git revision.
 
-The device collects entropy from two independent physical sources:
+### What has been checked
 
-1. **Transistor noise** -- Five analog noise circuits (Rob Seward design) are sampled continuously. Each source uses a bucket-based threshold calibration to produce unbiased random bits, targeting a 45-55% ones ratio.
+All six [C++ host suites](test/README) and ten Python packaging tests passed. To repeat the optional extended checks after building, run `python test/extended/check_host.py`. They covered 1,000 simulated play sessions, 28,027 screen comparisons, 4,096 key generations against an independent reference, and USB interruption and retry. The game tests use deliberately balanced inputs.
 
-2. **IMU data** -- Every frame, the accelerometer and gyroscope readings (6 axes total) are individually hashed with SHA256 and stirred into the entropy pool via `RNG.stir()`. Shaking the device increases the rate of fresh IMU data.
+These checks use simulated devices. Physical button response, USB timing, battery life, and sensor operation still need a real ADV.
 
-The Arduino Crypto library's `RNG` class manages the entropy pool. When `RNG.available(256)` reports sufficient entropy, 256 random bytes are extracted and processed into the four display formats.
+### Try it on the board
 
-### Key Derivation
+- Boot on battery and again over USB. Flip the coin, roll each die, and try a quick G0 while navigating.
+- Generate disposable results at rest and in motion. Look for `+IMU`, switch formats, and verify that the fingerprint stays fixed.
+- Try cancelling, regenerating, and leaving the key screen. Check that USB stays quiet until confirmation.
+- To compare all four exported formats, close other serial monitors and run `python tools/check_device.py --port PORT` with pyserial installed. Use fresh disposable results only. The checker prints aggregate counts and saves no key data.
 
-From the 256 raw random bytes:
+## Changes since v0.2
 
-- **Hex** and **Binary** modes display all bytes directly
-- **OTP** and **Digits** modes apply rejection sampling: bytes >= 250 are discarded, and the remaining bytes are uniformly mapped into the target range using `floor((byte / 250.0) * range)`
-- A **SHA256 fingerprint** of the full key is computed and the first 4 bytes are shown in the status bar
-
-## Project Structure
-
-```
-.
-├── src/
-│   ├── main.cpp               # Entry point: setup, loop, RNG state machine
-│   ├── rng_scene.h            # Entropy collection + key display scene
-│   ├── coin_scene.h           # Coin flip scene
-│   ├── dice_scene.h           # Dice roller scene (d4–d100)
-│   └── menu_scene.h           # Main menu scene
-├── lib/
-│   ├── cardgfx/               # Custom UI framework
-│   │   ├── src/
-│   │   │   ├── cardgfx.h           # Single-include header
-│   │   │   ├── cardgfx_hal.*       # Display hardware abstraction (M5GFX)
-│   │   │   ├── cardgfx_canvas.*    # RGB565 sprite-backed drawing
-│   │   │   ├── cardgfx_input.*     # Keyboard scanning & event routing
-│   │   │   ├── cardgfx_scene.*     # Scene stack manager with transitions
-│   │   │   ├── cardgfx_widget.*    # Base widget class, focus chain
-│   │   │   ├── cardgfx_theme.h     # Color themes (Dark, Light, HighContrast)
-│   │   │   ├── cardgfx_layout.*    # Box model positioning
-│   │   │   └── widgets/            # Label, StatusBar, List, TextInput,
-│   │   │                           # Grid, Modal, Bitmap
-│   │   └── README.md               # Framework documentation
-│   └── TransistorNoiseSource/      # Noise source library for Arduino Crypto
-│       ├── TransistorNoiseSource.*  # Bucket-based threshold calibration
-│       └── transistor_noise_source.png  # Circuit diagram
-├── platformio.ini              # Build configuration
-└── README.md
-```
-
-## CardGFX Framework
-
-CardGFX is a lightweight sprite-based UI framework purpose-built for the Cardputer's 240x135 display:
-
-- **Double-buffered rendering** with dirty rectangle tracking (zero flicker)
-- **Scene stack** -- push/pop navigation with slide transitions
-- **Widget system** -- Label, StatusBar, List, TextInput, Grid, Modal, Bitmap
-- **Input manager** -- keyboard scanning, key repeat (400ms delay / 80ms rate), modifier tracking, event routing
-- **Theme support** -- Dark (default), Light, and HighContrast color schemes
-- **Memory-predictable** -- canvas pool with pre-allocated buffers, no dynamic allocation after init
-
-See [`lib/cardgfx/README.md`](lib/cardgfx/README.md) for full documentation.
-
-## Dependencies
-
-| Library | Version | Purpose |
-|---------|---------|---------|
-| [M5Unified](https://github.com/m5stack/M5Unified) | ^0.2.10 | Unified hardware abstraction (IMU, power, display) |
-| [M5Cardputer](https://github.com/m5stack/M5Cardputer) | ^1.1.1 | Cardputer keyboard and hardware drivers |
-| [M5GFX](https://github.com/m5stack/M5GFX) | ^0.2.16 | Graphics library (LovyanGFX-based) |
-| [Crypto](https://github.com/rweather/arduinolibs) | ^0.4.0 | SHA256, RNG, TransistorNoiseSource |
-
-## Build Configuration
-
-Key build flags in `platformio.ini`:
-
-| Flag | Value | Purpose |
-|------|-------|---------|
-| `CARDGFX_USE_PSRAM` | 0 | Use SRAM for CardGFX buffers (no PSRAM on Cardputer) |
-| `ARDUINO_LOOP_STACK_SIZE` | 16384 | Larger loop task stack for RNG and crypto operations |
-| `ARDUINO_USB_CDC_ON_BOOT` | 1 | Enable USB serial output on boot |
+- Switched to the stock ADV and its built-in IMU. Removed the external noise circuit, CoreS3 image, and unused BLE printer code.
+- Added a larger menu, navigation hints, a gold coin prompt, and grouped binary bytes.
+- Fixed queued Enter presses after Back and interrupted USB transfers. Export now requires explicit confirmation.
+- Added host tests, firmware verification, and automated builds.
 
 ## License
 
-MIT
+[MIT](LICENSE). See [third-party notices](THIRD_PARTY.md) for the libraries and framework.

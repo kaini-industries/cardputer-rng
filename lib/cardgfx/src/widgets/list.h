@@ -62,7 +62,6 @@ public:
     void setSelected(uint8_t index) {
         if (index < m_itemCount) {
             m_selected = index;
-            ensureVisible(index);
             markDirty();
         }
     }
@@ -70,19 +69,14 @@ public:
     // ── Configuration ────────────────────────────────────────────
 
     void setOnSelect(SelectCallback cb) { m_onSelect = cb; }
+    void setScale(uint8_t s) { m_scale = s; markDirty(); }
     void setItemHeight(uint8_t h) { m_itemHeight = h; markDirty(); }
     void setShowIndex(bool show) { m_showIndex = show; markDirty(); }
     void setAutoScroll(bool auto_scroll) { m_autoScroll = auto_scroll; }
 
     /** Scroll to show the last item (useful for logs/history). */
     void scrollToBottom() {
-        if (m_itemCount == 0) return;
-        uint8_t visible = visibleCount();
-        if (m_itemCount > visible) {
-            m_scrollOffset = m_itemCount - visible;
-        }
-        m_selected = m_itemCount - 1;
-        markDirty();
+        if (m_itemCount) setSelected(m_itemCount - 1);
     }
 
     // ── Lifecycle ────────────────────────────────────────────────
@@ -94,9 +88,13 @@ public:
         canvas.drawRect(0, 0, m_bounds.w, m_bounds.h,
                         m_focused ? theme.borderFocus : theme.border);
 
-        uint8_t scale = theme.fontScaleMd;
-        uint8_t rowH = m_itemHeight > 0 ? m_itemHeight : (FONT_CHAR_H * scale + 4);
-        uint8_t visible = (m_bounds.h - 2) / rowH;
+        // Resolve scrolling and painting together so a font or bounds change
+        // keeps the selection in view even when there is no new input.
+        const uint8_t scale = m_scale > 0 ? m_scale : theme.fontScaleMd;
+        const uint16_t rowH = m_itemHeight > 0 ? m_itemHeight : (FONT_CHAR_H * scale + 4);
+        if (m_bounds.h < rowH + 2) return;
+        const uint16_t visible = (m_bounds.h - 2) / rowH;
+        ensureVisible(visible);
 
         for (uint8_t i = 0; i < visible && (m_scrollOffset + i) < m_itemCount; i++) {
             uint8_t idx = m_scrollOffset + i;
@@ -150,19 +148,11 @@ public:
 
         switch (k) {
         case Key::UP:
-            if (m_selected > 0) {
-                m_selected--;
-                ensureVisible(m_selected);
-                markDirty();
-            }
+            if (m_selected > 0) setSelected(m_selected - 1);
             return true;
 
         case Key::DOWN:
-            if (m_selected < m_itemCount - 1) {
-                m_selected++;
-                ensureVisible(m_selected);
-                markDirty();
-            }
+            setSelected(m_selected + 1);
             return true;
 
         case Key::ENTER:
@@ -181,23 +171,21 @@ private:
     uint8_t  m_itemCount = 0;
     uint8_t  m_selected = 0;
     uint8_t  m_scrollOffset = 0;
+    uint8_t  m_scale = 0;       // 0 = use theme default
     uint8_t  m_itemHeight = 0;  // 0 = auto from font
     bool     m_showIndex = false;
     bool     m_autoScroll = false;
 
     SelectCallback m_onSelect = nullptr;
 
-    uint8_t visibleCount() const {
-        uint8_t rowH = m_itemHeight > 0 ? m_itemHeight : 11;
-        return (m_bounds.h - 2) / rowH;
-    }
-
-    void ensureVisible(uint8_t index) {
-        uint8_t visible = visibleCount();
-        if (index < m_scrollOffset) {
-            m_scrollOffset = index;
-        } else if (index >= m_scrollOffset + visible) {
-            m_scrollOffset = index - visible + 1;
+    void ensureVisible(uint16_t visible) {
+        if (m_scrollOffset + visible > m_itemCount) {
+            m_scrollOffset = m_itemCount > visible ? m_itemCount - visible : 0;
+        }
+        if (m_selected < m_scrollOffset) {
+            m_scrollOffset = m_selected;
+        } else if (m_selected >= m_scrollOffset + visible) {
+            m_scrollOffset = m_selected - visible + 1;
         }
     }
 };

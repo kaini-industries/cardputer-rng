@@ -1,0 +1,70 @@
+"""Run the firmware logic against simulated devices under Clang sanitizers."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+HOST = ROOT / "test/host"
+GFX = ROOT / "lib/cardgfx/src"
+CRYPTO = ROOT / ".pio/libdeps/cardputer-adv/Crypto"
+CARDPUTER = CRYPTO.parent / "M5Cardputer/src"
+
+
+def test_keyboard(flags, sources, tmp):
+    # Compile the real ADV keyboard reader with a simulated TCA8418 FIFO.
+    # Rebuild the firmware objects with that reader's types, separate from
+    # the snapshot keyboard used in other suites.
+    reader = [CARDPUTER / f"{unit}.cpp" for unit in (
+        "M5Cardputer", "utility/Keyboard/Keyboard",
+        "utility/Keyboard/KeyboardReader/TCA8418",
+        "utility/Adafruit_TCA8418/Adafruit_TCA8418",
+    )]
+    exe = Path(tmp) / "keyboard"
+    includes = ["-I" + str(CARDPUTER), "-I" + str(HOST / "keyboard_stubs")]
+    for first, second in (("M5Cardputer.h", "cardgfx.h"), ("cardgfx.h", "M5Cardputer.h")):
+        subprocess.run([flags[0], *includes, *flags[1:], "-funsigned-char", "-x", "c++",
+                        "-fsyntax-only", "-"], check=True, text=True,
+                       input=f"#include <{first}>\n#include <{second}>\n")
+    subprocess.run([flags[0], *includes, *flags[1:], "-funsigned-char",
+                    HOST / "keyboard.cpp", *sources, *reader, "-o", exe], check=True)
+    subprocess.run([exe], check=True)
+
+
+def main():
+    if not (CRYPTO / "SHA256.cpp").is_file() or not (CARDPUTER / "M5Cardputer.cpp").is_file():
+        sys.exit("Build with 'pio run -e cardputer-adv' to install the pinned libraries first.")
+    flags = [
+        os.environ.get("CXX", "clang++"), "-std=c++20", "-O1", "-g",
+        "-fno-omit-frame-pointer", "-fsanitize=address,undefined",
+        "-fno-sanitize-recover=all", "-DCARDGFX_USE_PSRAM=0", "-DESP32",
+        "-Wall", "-Wextra", "-Wno-unused-parameter",
+    ]
+    if sys.platform.startswith("linux"):
+        flags.append("-DHOST_BUILD")  # Crypto uses the system endian.h on Linux.
+    flags += ["-I" + str(path) for path in (HOST / "stubs", ROOT / "src", GFX, CRYPTO, CARDPUTER)]
+
+    gfx = sorted(p for p in GFX.glob("*.cpp") if p.name != "cardgfx_hal.cpp")
+    crypto = [CRYPTO / f"{unit}.cpp" for unit in ("Crypto", "Hash", "SHA256")]
+    usb = ROOT / "src/usb_export.cpp"
+    firmware = crypto + gfx + [usb]
+    suites = {"key_session": crypto, "key_view": [], "usb_export": [usb, crypto[0]],
+              "gfx": gfx, "app": firmware}
+    with tempfile.TemporaryDirectory(prefix="cardputer-tests-") as tmp:
+        objects = {}
+        for name, sources in suites.items():
+            for source in sources:
+                if source not in objects:
+                    obj = Path(tmp) / f"{source.stem}.o"
+                    subprocess.run([*flags, "-c", source, "-o", obj], check=True)
+                    objects[source] = obj
+            exe = Path(tmp) / name
+            subprocess.run([*flags, HOST / f"{name}.cpp",
+                            *(objects[p] for p in sources), "-o", exe], check=True)
+            subprocess.run([exe], check=True)
+        test_keyboard(flags, firmware, tmp)
+
+
+if __name__ == "__main__":
+    main()

@@ -44,61 +44,50 @@ public:
         diceList.addItem("d20");
         diceList.addItem("d100");
         diceList.setOnSelect([this](uint8_t index, const char* text) {
+            const auto& keys = CardGFX::input();
+            if (keys.isKeyDown(Key::SPACE) || keys.isBackActive()) return;
             selectedDie = index;
             rollCurrentDie();
         });
         addWidget(&diceList, true);
 
-        hintLabel.setBounds({0, 124, SCREEN_W, 11});
-        hintLabel.setText("Pick a die  [G0]Menu");
+        hintLabel.setBounds({0, SCREEN_H - 11, SCREEN_W, 11});
         hintLabel.setAlign(Label::Align::Center);
-        hintLabel.setColor(CardGFX::theme().fgSecondary);
+        hintLabel.setScale(1);
         addWidget(&hintLabel);
     }
 
     void onEnter() override {
-        hasResult = false;
-        selectingDie = true;
-        diceList.setVisible(true);
-        hintLabel.setText("Pick a die  [G0]Menu");
-        topBar.setRight("");
-        topBar.markDirty();
-        diceList.markDirty();
-        hintLabel.markDirty();
+        showDieSelection();
     }
 
     void onTick(uint32_t dt_ms) override {
         if (animFrames > 0) {
             animFrames--;
-            topBar.markDirty(); // force redraw every frame during animation
+            invalidateOverlay();
         }
     }
 
     bool onInput(const InputEvent& event) override {
         if (!event.isDown()) return false;
 
-        // Block input during roll animation
-        if (animFrames > 0) return true;
-
+        if (!selectingDie && (event.key == Key::ESCAPE || event.key == Key::SPACE)) {
+            // The list regains focus in this same scene. Drop any simultaneous
+            // Enter or pending navigation so it cannot select another roll.
+            CardGFX::input().clearEvents();
+            CardGFX::input().cancelRepeat();
+            showDieSelection();
+            return true;
+        }
         if (event.key == Key::ESCAPE) {
-            if (!selectingDie) {
-                // Go back to die selection
-                showDieSelection();
-                return true;
-            }
             CardGFX::scenes().pop(Transition::SlideRight);
             return true;
         }
+        if (animFrames > 0) return true;
 
-        if (!selectingDie && hasResult) {
-            if (event.key == Key::ENTER) {
-                rollCurrentDie();
-                return true;
-            }
-            if (event.key == Key::SPACE) {
-                showDieSelection();
-                return true;
-            }
+        if (!selectingDie && hasResult && event.key == Key::ENTER) {
+            rollCurrentDie();
+            return true;
         }
 
         return false;
@@ -152,17 +141,18 @@ private:
         char dieLabel[8];
         snprintf(dieLabel, sizeof(dieLabel), "d%u", sides);
         topBar.setRight(dieLabel);
-        hintLabel.setText("[ENT]Roll [SPC]Change [G0]Menu");
+        hintLabel.setText("[ENT] Roll  [SPC] Change  [G0] Back");
         topBar.markDirty();
         hintLabel.markDirty();
     }
 
     void showDieSelection() {
+        animFrames = 0;
         selectingDie = true;
         hasResult = false;
         diceList.setVisible(true);
         topBar.setRight("");
-        hintLabel.setText("Pick a die  [G0]Menu");
+        hintLabel.setText("[;] Up  [.] Down  [ENT] Roll  [G0] Menu");
         topBar.markDirty();
         diceList.markDirty();
         hintLabel.markDirty();

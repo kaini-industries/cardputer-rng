@@ -39,6 +39,9 @@ namespace CardGFX {
  */
 bool init(uint8_t rotation = 1, uint8_t brightness = 128);
 
+/** Error from the last init() call, or nullptr after success. */
+const char* initError();
+
 /**
  * Tick the framework. Call once per loop() iteration.
  * Handles timing, input polling, scene updates, and rendering.

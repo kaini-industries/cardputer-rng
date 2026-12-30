@@ -66,15 +66,14 @@ public:
 
     /** Show the modal and reset selection. */
     void show() {
-        m_visible = true;
+        setVisible(true);
         m_selectedButton = 0;
         markDirty();
     }
 
     /** Hide the modal. */
     void hide() {
-        m_visible = false;
-        markDirty();
+        setVisible(false);
     }
 
     // ── Lifecycle ────────────────────────────────────────────────

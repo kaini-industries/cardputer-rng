@@ -13,7 +13,10 @@ bool init(uint8_t rotation, uint8_t brightness) {
     // configure display settings here for CardGFX's needs.
     auto cfg = M5.config();
     cfg.serial_baudrate = 115200;
-    M5Cardputer.begin(cfg, true);  // true = enable display
+    cfg.internal_imu = true;
+    cfg.external_imu = false;
+    M5Cardputer.begin(cfg, true);  // Enable the keyboard.
+    if (!M5.getDisplayCount()) return false;
 
     M5Cardputer.Display.setRotation(rotation);
     M5Cardputer.Display.setBrightness(brightness);

@@ -14,9 +14,7 @@ constexpr uint8_t  FONT_CHAR_H           = 7;
 constexpr uint8_t  FONT_SPACING          = 1;
 
 // ── Canvas Pool ──────────────────────────────────────────────────
-// Max number of canvases that can be alive at once.
-// The main framebuffer, region canvases, and scratch sprites all
-// draw from this pool. Increase if your app is widget-heavy.
+// Optional application canvases. The framebuffer and widgets do not use this pool.
 constexpr uint8_t  MAX_CANVASES          = 16;
 
 // ── Widgets ──────────────────────────────────────────────────────
@@ -40,7 +38,7 @@ constexpr uint32_t FRAME_TIME_MS         = 1000 / TARGET_FPS;
 // Set to 1 to allocate large buffers (framebuffer, region sprites)
 // in PSRAM. Requires ESP32-S3 with PSRAM enabled.
 #ifndef CARDGFX_USE_PSRAM
-#define CARDGFX_USE_PSRAM 1
+#define CARDGFX_USE_PSRAM 0
 #endif
 
 } // namespace CardGFX

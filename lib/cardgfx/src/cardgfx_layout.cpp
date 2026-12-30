@@ -75,7 +75,7 @@ void grid(Bounds* bounds, uint8_t cols, uint8_t rows,
           uint8_t padX, uint8_t padY) {
     for (uint8_t r = 0; r < rows; r++) {
         for (uint8_t c = 0; c < cols; c++) {
-            uint8_t idx = r * cols + c;
+            const uint16_t idx = uint16_t(r) * cols + c;
             bounds[idx].x = startX + c * cellW + padX;
             bounds[idx].y = startY + r * cellH + padY;
             bounds[idx].w = cellW - 2 * padX;

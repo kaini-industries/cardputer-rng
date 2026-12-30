@@ -4,6 +4,10 @@
 #include <cstring>
 #include <cmath>
 #include <algorithm>
+#include <utility>
+#if CARDGFX_USE_PSRAM
+#include <esp32-hal-psram.h>
+#endif
 
 // Built-in 5x7 font (ASCII 32-126, 95 characters)
 // Each character is 5 bytes wide, each byte is a column (LSB = top row).
@@ -115,17 +119,20 @@ Canvas::~Canvas() {
     destroy();
 }
 
-Canvas::Canvas(Canvas&& other) noexcept
-    : m_buffer(other.m_buffer)
-    , m_width(other.m_width)
-    , m_height(other.m_height)
-    , m_psram(other.m_psram)
-    , m_dirty(other.m_dirty)
-    , m_dirtyRect(other.m_dirtyRect)
-{
-    other.m_buffer = nullptr;
-    other.m_width = 0;
-    other.m_height = 0;
+Canvas::Canvas(Canvas& parent, const Rect& bounds) {
+    const Rect visible = bounds.clipped(parent.m_clip);
+    if (visible.empty() || bounds.w > INT16_MAX || bounds.h > INT16_MAX) return;
+    m_width  = bounds.w;
+    m_height = bounds.h;
+    m_clip = {(int16_t)(visible.x - bounds.x), (int16_t)(visible.y - bounds.y),
+              visible.w, visible.h};
+    m_buffer = parent.pixelAt(visible.x, visible.y);
+    m_stride = parent.m_stride;
+    m_borrowed = true;
+}
+
+Canvas::Canvas(Canvas&& other) noexcept {
+    *this = std::move(other);
 }
 
 Canvas& Canvas::operator=(Canvas&& other) noexcept {
@@ -134,12 +141,13 @@ Canvas& Canvas::operator=(Canvas&& other) noexcept {
         m_buffer    = other.m_buffer;
         m_width     = other.m_width;
         m_height    = other.m_height;
-        m_psram     = other.m_psram;
+        m_stride    = other.m_stride;
+        m_clip      = other.m_clip;
+        m_borrowed  = other.m_borrowed;
         m_dirty     = other.m_dirty;
         m_dirtyRect = other.m_dirtyRect;
         other.m_buffer = nullptr;
-        other.m_width = 0;
-        other.m_height = 0;
+        other.destroy();
     }
     return *this;
 }
@@ -147,7 +155,8 @@ Canvas& Canvas::operator=(Canvas&& other) noexcept {
 bool Canvas::create(uint16_t w, uint16_t h, bool psram) {
     destroy();  // Free any existing buffer
 
-    uint32_t bytes = (uint32_t)w * h * sizeof(uint16_t);
+    if (!w || !h || w > INT16_MAX || h > INT16_MAX) return false;
+    const uint32_t bytes = (uint32_t)w * h * sizeof(uint16_t);
 
 #if CARDGFX_USE_PSRAM
     if (psram) {
@@ -164,7 +173,8 @@ bool Canvas::create(uint16_t w, uint16_t h, bool psram) {
 
     m_width  = w;
     m_height = h;
-    m_psram  = psram;
+    m_stride = w;
+    m_clip   = {0, 0, w, h};
     m_dirty  = false;
     m_dirtyRect = {};
 
@@ -175,10 +185,11 @@ bool Canvas::create(uint16_t w, uint16_t h, bool psram) {
 }
 
 void Canvas::destroy() {
-    if (m_buffer) {
-        free(m_buffer);
-        m_buffer = nullptr;
-    }
+    if (!m_borrowed) free(m_buffer);
+    m_buffer = nullptr;
+    m_borrowed = false;
+    m_clip = {};
+    m_stride = 0;
     m_width  = 0;
     m_height = 0;
     m_dirty  = false;
@@ -186,18 +197,19 @@ void Canvas::destroy() {
 }
 
 void Canvas::markDirty(const Rect& r) {
-    if (r.empty()) return;
+    const Rect visible = r.clipped(m_clip);
+    if (visible.empty()) return;
     if (!m_dirty) {
         m_dirty = true;
-        m_dirtyRect = r;
+        m_dirtyRect = visible;
     } else {
-        m_dirtyRect.merge(r);
+        m_dirtyRect.merge(visible);
     }
 }
 
 void Canvas::markAllDirty() {
     m_dirty = true;
-    m_dirtyRect = {0, 0, m_width, m_height};
+    m_dirtyRect = m_clip;
 }
 
 void Canvas::clearDirty() {
@@ -205,49 +217,25 @@ void Canvas::clearDirty() {
     m_dirtyRect = {};
 }
 
-bool Canvas::clipRect(int16_t& x, int16_t& y, uint16_t& w, uint16_t& h) const {
-    if (x >= m_width || y >= m_height) return false;
-    if (x < 0) { if ((uint16_t)(-x) >= w) return false; w += x; x = 0; }
-    if (y < 0) { if ((uint16_t)(-y) >= h) return false; h += y; y = 0; }
-    if (x + w > m_width)  w = m_width - x;
-    if (y + h > m_height) h = m_height - y;
-    return w > 0 && h > 0;
-}
-
 // ── Drawing Primitives ───────────────────────────────────────────
 
 void Canvas::fill(uint16_t color) {
-    if (!m_buffer) return;
-    uint32_t count = (uint32_t)m_width * m_height;
-    // Fast fill: if color is 0x0000 or 0xFFFF, use memset
-    if (color == 0x0000) {
-        memset(m_buffer, 0, count * 2);
-    } else if (color == 0xFFFF) {
-        memset(m_buffer, 0xFF, count * 2);
-    } else {
-        for (uint32_t i = 0; i < count; i++) {
-            m_buffer[i] = color;
-        }
-    }
-    markAllDirty();
+    fillRect(0, 0, m_width, m_height, color);
 }
 
 void Canvas::fillRect(int16_t x, int16_t y, uint16_t w, uint16_t h,
-                       uint16_t color) {
-    if (!m_buffer) return;
-    if (!clipRect(x, y, w, h)) return;
-
-    for (uint16_t row = 0; row < h; row++) {
-        uint16_t* dst = m_buffer + (uint32_t)(y + row) * m_width + x;
-        for (uint16_t col = 0; col < w; col++) {
-            dst[col] = color;
-        }
+                      uint16_t color) {
+    const Rect r = Rect{x, y, w, h}.clipped(m_clip);
+    if (r.empty()) return;
+    for (uint16_t row = 0; row < r.h; ++row) {
+        std::fill_n(pixelAt(r.x, r.y + row), r.w, color);
     }
-    markDirty({x, y, w, h});
+    markDirty(r);
 }
 
 void Canvas::drawRect(int16_t x, int16_t y, uint16_t w, uint16_t h,
                        uint16_t color) {
+    if (!w || !h) return;
     drawHLine(x, y, w, color);
     drawHLine(x, y + h - 1, w, color);
     drawVLine(x, y, h, color);
@@ -255,78 +243,39 @@ void Canvas::drawRect(int16_t x, int16_t y, uint16_t w, uint16_t h,
 }
 
 void Canvas::drawHLine(int16_t x, int16_t y, uint16_t len, uint16_t color) {
-    if (!m_buffer || y < 0 || y >= m_height) return;
-    if (x < 0) { if ((uint16_t)(-x) >= len) return; len += x; x = 0; }
-    if (x + len > m_width) len = m_width - x;
-    if (len == 0) return;
-
-    uint16_t* dst = m_buffer + (uint32_t)y * m_width + x;
-    for (uint16_t i = 0; i < len; i++) dst[i] = color;
-    markDirty({x, y, len, 1});
+    fillRect(x, y, len, 1, color);
 }
 
 void Canvas::drawVLine(int16_t x, int16_t y, uint16_t len, uint16_t color) {
-    if (!m_buffer || x < 0 || x >= m_width) return;
-    if (y < 0) { if ((uint16_t)(-y) >= len) return; len += y; y = 0; }
-    if (y + len > m_height) len = m_height - y;
-    if (len == 0) return;
-
-    for (uint16_t i = 0; i < len; i++) {
-        m_buffer[(uint32_t)(y + i) * m_width + x] = color;
-    }
-    markDirty({x, y, 1, len});
+    fillRect(x, y, 1, len, color);
 }
 
 void Canvas::drawLine(int16_t x0, int16_t y0, int16_t x1, int16_t y1,
                        uint16_t color) {
-    // Bresenham's line algorithm
-    int16_t dx = abs(x1 - x0);
-    int16_t dy = -abs(y1 - y0);
-    int16_t sx = (x0 < x1) ? 1 : -1;
-    int16_t sy = (y0 < y1) ? 1 : -1;
-    int16_t err = dx + dy;
-
-    int16_t minX = x0, maxX = x0, minY = y0, maxY = y0;
-
+    // Bresenham's line algorithm. Error can exceed the 16-bit coordinate range.
+    const int32_t dx = abs(x1 - x0), dy = -abs(y1 - y0);
+    const int16_t sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+    int32_t err = dx + dy;
     while (true) {
-        if (x0 >= 0 && x0 < m_width && y0 >= 0 && y0 < m_height) {
-            m_buffer[(uint32_t)y0 * m_width + x0] = color;
-        }
-        if (x0 < minX) minX = x0;
-        if (x0 > maxX) maxX = x0;
-        if (y0 < minY) minY = y0;
-        if (y0 > maxY) maxY = y0;
-
+        setPixel(x0, y0, color);
         if (x0 == x1 && y0 == y1) break;
-        int16_t e2 = 2 * err;
+        int32_t e2 = 2 * err;
         if (e2 >= dy) { err += dy; x0 += sx; }
         if (e2 <= dx) { err += dx; y0 += sy; }
     }
-    if (minX < 0) minX = 0;
-    if (minY < 0) minY = 0;
-    markDirty({minX, minY,
-               (uint16_t)(maxX - minX + 1),
-               (uint16_t)(maxY - minY + 1)});
 }
 
 void Canvas::fillCircle(int16_t cx, int16_t cy, int16_t r, uint16_t color) {
     if (!m_buffer || r <= 0) return;
-    for (int16_t dy = -r; dy <= r; dy++) {
-        int16_t py = cy + dy;
-        if (py < 0 || py >= m_height) continue;
-        // Compute horizontal span from circle equation
-        int16_t dx = (int16_t)sqrtf((float)((int32_t)r * r - (int32_t)dy * dy));
-        int16_t x0 = cx - dx;
-        int16_t x1 = cx + dx;
-        if (x0 < 0) x0 = 0;
-        if (x1 >= m_width) x1 = m_width - 1;
-        uint16_t* row_ptr = m_buffer + (uint32_t)py * m_width;
-        for (int16_t px = x0; px <= x1; px++) {
-            row_ptr[px] = color;
-        }
+    const int first = std::max<int>(cy - r, m_clip.y);
+    const int end = std::min<int>(cy + r + 1, m_clip.y + m_clip.h);
+    for (int py = first; py < end; ++py) {
+        const int dy = py - cy;
+        const int dx = (int)sqrtf((float)(r * r - dy * dy));
+        const int left = std::max<int>(cx - dx, m_clip.x);
+        const int right = std::min<int>(cx + dx + 1, m_clip.x + m_clip.w);
+        if (left < right) drawHLine(left, py, right - left, color);
     }
-    markDirty({(int16_t)(cx - r), (int16_t)(cy - r),
-               (uint16_t)(2 * r + 1), (uint16_t)(2 * r + 1)});
 }
 
 void Canvas::drawCircle(int16_t cx, int16_t cy, int16_t r, uint16_t color) {
@@ -336,8 +285,7 @@ void Canvas::drawCircle(int16_t cx, int16_t cy, int16_t r, uint16_t color) {
     int16_t err = 1 - r;
 
     auto plot = [&](int16_t px, int16_t py) {
-        if (px >= 0 && px < m_width && py >= 0 && py < m_height)
-            m_buffer[(uint32_t)py * m_width + px] = color;
+        if (m_clip.contains(px, py)) *pixelAt(px, py) = color;
     };
 
     while (x >= y) {
@@ -359,17 +307,22 @@ void Canvas::drawCircle(int16_t cx, int16_t cy, int16_t r, uint16_t color) {
 
 void Canvas::fillRoundRect(int16_t x, int16_t y, uint16_t w, uint16_t h,
                             int16_t r, uint16_t color) {
-    if (!m_buffer) return;
-    // Center rectangle
-    fillRect(x + r, y, w - 2 * r, h, color);
-    // Left/right columns
-    fillRect(x, y + r, r, h - 2 * r, color);
-    fillRect(x + w - r, y + r, r, h - 2 * r, color);
-    // Four corner circles
-    fillCircle(x + r,     y + r,     r, color);
-    fillCircle(x + w - r - 1, y + r,     r, color);
-    fillCircle(x + r,     y + h - r - 1, r, color);
-    fillCircle(x + w - r - 1, y + h - r - 1, r, color);
+    const Rect visible = Rect{x, y, w, h}.clipped(m_clip);
+    if (visible.empty()) return;
+    r = std::max<int>(0, std::min<int>(r, std::min(w, h) / 2));
+    if (!r) return fillRect(x, y, w, h, color);
+    // Sample pixel centers. Full circles protrude by a pixel at diameter 2r.
+    for (int py = visible.y; py < visible.y + visible.h; ++py) {
+        const int depth = std::min(py - y, y + h - 1 - py);
+        int inset = 0;
+        if (depth < r) {
+            const float dy = r - depth - 0.5f;
+            inset = r - int(sqrtf(float(r) * r - dy * dy) + 0.5f);
+        }
+        const int left = std::max<int>(visible.x, x + inset);
+        const int end = std::min<int>(visible.x + visible.w, x + w - inset);
+        if (left < end) drawHLine(left, py, end - left, color);
+    }
 }
 
 void Canvas::drawText(int16_t x, int16_t y, const char* text,
@@ -383,6 +336,7 @@ void Canvas::drawText(int16_t x, int16_t y, const char* text,
     while (*text) {
         char c = *text++;
         if (c == '\n') {
+            markDirty({startX, y, (uint16_t)(x - startX), (uint16_t)(charH * scale)});
             x = startX;
             y += (charH + spacing) * scale;
             continue;
@@ -398,8 +352,7 @@ void Canvas::drawText(int16_t x, int16_t y, const char* text,
                     if (scale == 1) {
                         int16_t px = x + col;
                         int16_t py = y + row;
-                        if (px >= 0 && px < m_width && py >= 0 && py < m_height)
-                            m_buffer[(uint32_t)py * m_width + px] = color;
+                        if (m_clip.contains(px, py)) *pixelAt(px, py) = color;
                     } else {
                         fillRect(x + col * scale, y + row * scale,
                                  scale, scale, color);
@@ -409,10 +362,7 @@ void Canvas::drawText(int16_t x, int16_t y, const char* text,
         }
         x += (charW + spacing) * scale;
     }
-    // Approximate dirty rect
-    markDirty({startX, (int16_t)(y - (charH * scale)),
-               (uint16_t)(x - startX),
-               (uint16_t)((charH + spacing) * scale * 2)});
+    markDirty({startX, y, (uint16_t)(x - startX), (uint16_t)(charH * scale)});
 }
 
 uint16_t Canvas::textWidth(const char* text, uint8_t scale) const {
@@ -440,18 +390,18 @@ void Canvas::drawBitmap1Bit(int16_t x, int16_t y,
 
     for (uint16_t row = 0; row < bh; row++) {
         int16_t py = y + row;
-        if (py < 0 || py >= m_height) continue;
+        if (py < m_clip.y || py >= m_clip.y + m_clip.h) continue;
         for (uint16_t col = 0; col < bw; col++) {
             int16_t px = x + col;
-            if (px < 0 || px >= m_width) continue;
+            if (!m_clip.contains(px, py)) continue;
 
             uint8_t byte = bmp[row * bytesPerRow + col / 8];
             bool set = byte & (0x80 >> (col % 8));
 
             if (set) {
-                m_buffer[(uint32_t)py * m_width + px] = fg;
+                *pixelAt(px, py) = fg;
             } else if (bg >= 0) {
-                m_buffer[(uint32_t)py * m_width + px] = (uint16_t)bg;
+                *pixelAt(px, py) = (uint16_t)bg;
             }
         }
     }
@@ -465,15 +415,15 @@ void Canvas::drawBitmap565(int16_t x, int16_t y,
 
     for (uint16_t row = 0; row < bh; row++) {
         int16_t py = y + row;
-        if (py < 0 || py >= m_height) continue;
+        if (py < m_clip.y || py >= m_clip.y + m_clip.h) continue;
         for (uint16_t col = 0; col < bw; col++) {
             int16_t px = x + col;
-            if (px < 0 || px >= m_width) continue;
+            if (!m_clip.contains(px, py)) continue;
 
             uint16_t pixel = bmp[row * bw + col];
             if (transparentColor >= 0 && pixel == (uint16_t)transparentColor)
                 continue;
-            m_buffer[(uint32_t)py * m_width + px] = pixel;
+            *pixelAt(px, py) = pixel;
         }
     }
     markDirty({x, y, bw, bh});
@@ -482,8 +432,7 @@ void Canvas::drawBitmap565(int16_t x, int16_t y,
 void Canvas::blit(const Canvas& src, int16_t dx, int16_t dy,
                    int32_t transparentColor) {
     if (!src.valid()) return;
-    drawBitmap565(dx, dy, src.buffer(), src.width(), src.height(),
-                  transparentColor);
+    blitRegion(src, {0, 0, src.width(), src.height()}, dx, dy, transparentColor);
 }
 
 void Canvas::blitRegion(const Canvas& src, const Rect& srcRegion,
@@ -494,50 +443,31 @@ void Canvas::blitRegion(const Canvas& src, const Rect& srcRegion,
     for (uint16_t row = 0; row < srcRegion.h; row++) {
         int16_t sy = srcRegion.y + row;
         int16_t py = dy + row;
-        if (sy < 0 || sy >= src.height() || py < 0 || py >= m_height) continue;
-
-        const uint16_t* srcRow = src.buffer() + (uint32_t)sy * src.width();
-        uint16_t* dstRow = m_buffer + (uint32_t)py * m_width;
-
         for (uint16_t col = 0; col < srcRegion.w; col++) {
             int16_t sx = srcRegion.x + col;
             int16_t px = dx + col;
-            if (sx < 0 || sx >= src.width() || px < 0 || px >= m_width) continue;
-
-            uint16_t pixel = srcRow[sx];
-            if (transparentColor >= 0 && pixel == (uint16_t)transparentColor)
-                continue;
-            dstRow[px] = pixel;
+            if (!src.m_clip.contains(sx, sy) || !m_clip.contains(px, py)) continue;
+            uint16_t pixel = *src.pixelAt(sx, sy);
+            if (transparentColor >= 0 && pixel == (uint16_t)transparentColor) continue;
+            *pixelAt(px, py) = pixel;
         }
     }
     markDirty({dx, dy, srcRegion.w, srcRegion.h});
 }
 
 void Canvas::pushToScreen(int16_t screenX, int16_t screenY, bool dirtyOnly) {
-    if (!m_buffer) return;
-
-    if (dirtyOnly && m_dirty && !m_dirtyRect.empty()) {
-        // Only push the dirty region
-        Rect dr = m_dirtyRect.clipped({0, 0, m_width, m_height});
-        if (dr.empty()) { clearDirty(); return; }
-
-        // Build a temporary contiguous buffer for the dirty region
-        // (HAL::pushRegion expects contiguous row-major data)
-        uint32_t regionSize = (uint32_t)dr.w * dr.h;
-        uint16_t* tmpBuf = (uint16_t*)malloc(regionSize * 2);
-        if (tmpBuf) {
-            for (uint16_t r = 0; r < dr.h; r++) {
-                memcpy(tmpBuf + (uint32_t)r * dr.w,
-                       m_buffer + (uint32_t)(dr.y + r) * m_width + dr.x,
-                       dr.w * 2);
-            }
-            HAL::pushRegion(screenX + dr.x, screenY + dr.y,
-                            dr.w, dr.h, tmpBuf);
-            free(tmpBuf);
+    if (!m_buffer || (dirtyOnly && !m_dirty)) return;
+    const Rect r = dirtyOnly ? m_dirtyRect : m_clip;
+    if (r.empty()) return;
+    // Full-width strips are contiguous. Narrow updates use one transfer per
+    // row so even a full repaint never needs a second framebuffer.
+    if (r.w == m_stride) {
+        HAL::pushRegion(screenX + r.x, screenY + r.y, r.w, r.h, pixelAt(r.x, r.y));
+    } else {
+        for (uint16_t row = 0; row < r.h; ++row) {
+            HAL::pushRegion(screenX + r.x, screenY + r.y + row, r.w, 1,
+                            pixelAt(r.x, r.y + row));
         }
-    } else if (!dirtyOnly) {
-        // Push the entire canvas
-        HAL::pushRegion(screenX, screenY, m_width, m_height, m_buffer);
     }
     clearDirty();
 }

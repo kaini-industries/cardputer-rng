@@ -1,0 +1,54 @@
+name: Cardputer ADV firmware
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  host-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m unittest discover -s test -p 'test_firmware.py' -v
+      - run: python -m pip install platformio==6.1.18
+      - name: Install pinned host dependencies without the board toolchain
+        shell: python
+        run: |
+          from configparser import ConfigParser
+          from subprocess import run
+
+          config = ConfigParser()
+          config.read("platformio.ini")
+          deps = config["env:cardputer-adv"]["lib_deps"].split()
+          libraries = [arg for dep in deps if dep.startswith(("m5stack/M5Cardputer@", "rweather/Crypto@"))
+                       for arg in ("--library", dep)]
+          run(["pio", "pkg", "install", "-e", "cardputer-adv", "--no-save",
+               "--skip-dependencies", *libraries], check=True)
+      - run: python tools/test_host.py
+
+  build-and-package:
+    needs: host-tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install platformio==6.1.18
+      - run: pio run -e cardputer-adv
+      - run: python tools/verify_firmware.py --package release
+      - run: python tools/verify_firmware.py release
+      - run: python tools/verify_firmware.py bin/cardputer-adv
+      - run: cp LICENSE THIRD_PARTY.md release/
+      - run: printf '%s\n' "$GITHUB_SHA" > release/REVISION
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cardputer-adv-${{ github.sha }}
+          path: release/
+          if-no-files-found: error

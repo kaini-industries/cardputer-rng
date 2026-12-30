@@ -11,6 +11,7 @@ static Canvas        s_framebuffer;
 static Theme         s_activeTheme = Themes::Dark;
 static uint32_t      s_lastTickMs = 0;
 static bool          s_initialized = false;
+static const char*   s_initError = nullptr;
 
 // ── Public API ───────────────────────────────────────────────────
 
@@ -18,21 +19,33 @@ bool init(uint8_t rotation, uint8_t brightness) {
     if (s_initialized) return true;
 
     // 1. Initialize display hardware
-    if (!HAL::init(rotation, brightness)) return false;
+    if (!HAL::init(rotation, brightness)) {
+        s_initError = "Display init failed";
+        return false;
+    }
 
     // 2. Initialize input
-    if (!s_inputManager.init()) return false;
+    if (!s_inputManager.init()) {
+        s_initError = "Keyboard init failed";
+        return false;
+    }
 
-    // 3. Create main framebuffer in PSRAM
-    if (!s_framebuffer.create(SCREEN_W, SCREEN_H, true)) return false;
+    // 3. Allocate the framebuffer once.
+    if (!s_framebuffer.create(SCREEN_W, SCREEN_H, true)) {
+        s_initError = "Framebuffer allocation failed";
+        return false;
+    }
     s_framebuffer.fill(s_activeTheme.bgPrimary);
 
     // 4. Set initial tick time
     s_lastTickMs = millis();
 
+    s_initError = nullptr;
     s_initialized = true;
     return true;
 }
+
+const char* initError() { return s_initError; }
 
 uint32_t tick() {
     if (!s_initialized) return 0;
@@ -45,7 +58,7 @@ uint32_t tick() {
     // 1. Poll input
     s_inputManager.poll();
 
-    // 2. Process frame (tick scenes, route input, draw, push to screen)
+    // 2. Route input before ticking and repainting the active scene.
     s_sceneManager.processFrame(dt, s_inputManager, s_framebuffer, s_activeTheme);
 
     // 3. Frame rate limiting
@@ -58,7 +71,15 @@ uint32_t tick() {
 }
 
 void shutdown() {
+    HAL::clear();
+    // Volatile writes keep the wipe observable even immediately before free().
+    volatile uint16_t* pixels = s_framebuffer.buffer();
+    for (size_t i = 0; i < (size_t)s_framebuffer.width() * s_framebuffer.height(); ++i) {
+        pixels[i] = 0;
+    }
     s_framebuffer.destroy();
+    s_sceneManager = SceneManager{};
+    s_inputManager = InputManager{};
     s_initialized = false;
 }
 
@@ -68,12 +89,7 @@ const Theme& theme()   { return s_activeTheme; }
 
 void setTheme(const Theme& theme) {
     s_activeTheme = theme;
-    // Mark all widgets as dirty so they redraw with new theme
-    Scene* active = s_sceneManager.active();
-    if (active) {
-        // Force a full redraw
-        s_framebuffer.markAllDirty();
-    }
+    if (auto* active = s_sceneManager.active()) active->invalidate();
 }
 
 } // namespace CardGFX

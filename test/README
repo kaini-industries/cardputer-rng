@@ -1,11 +1,63 @@
+Build the cardputer-adv environment first to install Crypto and M5Cardputer.
+Run the following from the project root with Python 3.11 and Clang with C++20.
 
-This directory is intended for PlatformIO Test Runner and project tests.
+    pio run -e cardputer-adv
+    python3 tools/test_host.py
+    python3 -m unittest discover -s test -p 'test_firmware.py' -v
+    python3 tools/verify_firmware.py
+    python3 tools/verify_firmware.py bin/cardputer-adv
 
-Unit Testing is a software testing method by which individual units of
-source code, sets of one or more MCU program modules together with associated
-control data, usage procedures, and operating procedures, are tested to
-determine whether they are fit for use. Unit testing finds problems early
-in the development cycle.
+The six C++ host suites use AddressSanitizer and UndefinedBehaviorSanitizer.
+They compile the project's sources with synthetic peripherals in host/stubs
+and host/keyboard_stubs. The runner also checks both header include orders.
+Set CXX to choose a different compatible compiler. No board is required.
 
-More information about PlatformIO Unit Testing:
-- https://docs.platformio.org/en/latest/advanced/unit-testing/index.html
+  key_session.cpp
+                 Checks the eight hardware fills, independent accelerometer and
+                 gyroscope reports, SHA-256 fingerprint and a known HMAC result,
+                 generation while still or without a sensor, stale data, partial
+                 result wiping and controller loss before and during a draw.
+  key_view.cpp   Reassembles every page and checks USB output for all byte values.
+  usb_export.cpp Simulates the CDC FIFO and endpoint separately. Checks claim
+                 contention, rejected transfers, callback timing, buffer lifetime,
+                 lost line endings, retries and per-packet and overall timeouts.
+  gfx.cpp        Checks clipping, grids, rounded corners, focus, transitions and
+                 display updates. Exercises all seven die sizes, cancellation
+                 and d100 scrolling at different font sizes.
+  app.cpp        Runs the real application with simulated hardware. Checks
+                 startup, immediate generation, the +IMU label, cancellation
+                 before the final block, regeneration, controller failure,
+                 the idle coin, coin outcomes, screen clearing, USB confirmation,
+                 slow transfers and cancellation with N or G0.
+  keyboard.cpp   Runs the pinned ADV keyboard reader with a simulated TCA8418.
+                 One driver error is expected during the missing-device test.
+                 Checks startup, modifiers, overlapping Back and Enter presses,
+                 G0 with a full queue, a failed event count read, an immediate
+                 fresh selection after G0 and USB confirmation.
+
+test_firmware.py checks that packaging rejects incomplete releases, damaged
+or incompatible images, and stale builds. The verifier checks both ESP32-S3
+images, the complete partition table and the source digest embedded at build
+time. A positional directory also requires the OTA initializer, manifest and
+SHA256SUMS. Use --raw-build DIR only for unpackaged builds. Build timestamps
+and paths can change binary hashes between builds.
+
+The deterministic fixtures in stubs/esp_random.h and stubs/imu.h test software
+behavior only. They cannot assess entropy, sensor health, timing, battery use
+or delivery to a USB host. See the stock-device checklist in README.md.
+
+Optional extended checks
+
+    python3.11 -B test/extended/check_host.py
+
+Run after PlatformIO has installed all pinned dependencies. These tests exercise
+the actual BMI270 driver on a simulated I2C bus, compare 4,096 deterministic
+sessions with an independent reference, render every die face, simulate 1,000
+rounds with the ADV keyboard driver and check USB cancellation and retry timing.
+The pinned M5Unified headers may print an MPU6886 override warning in this test.
+
+For an attached ADV, close other serial monitors and use a trusted local machine
+with pyserial installed. Run python3.11 -B tools/check_device.py --port PORT
+with the ADV's serial device name. Follow the prompts using fresh disposable
+data. The checker reads confirmed exports, checks their internal consistency
+and prints aggregate counts without saving results.

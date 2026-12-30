@@ -18,21 +18,21 @@ struct Rect {
     bool empty() const { return w == 0 || h == 0; }
 
     bool contains(int16_t px, int16_t py) const {
-        return px >= x && px < x + (int16_t)w &&
-               py >= y && py < y + (int16_t)h;
+        return px >= x && px < x + w &&
+               py >= y && py < y + h;
     }
 
     bool intersects(const Rect& o) const {
-        return !(x + (int16_t)w <= o.x || o.x + (int16_t)o.w <= x ||
-                 y + (int16_t)h <= o.y || o.y + (int16_t)o.h <= y);
+        return !(x + w <= o.x || o.x + o.w <= x ||
+                 y + h <= o.y || o.y + o.h <= y);
     }
 
     /** Expand this rect to include another rect. */
     void merge(const Rect& o) {
         if (o.empty()) return;
         if (empty()) { *this = o; return; }
-        int16_t x2 = x + (int16_t)w;
-        int16_t y2 = y + (int16_t)h;
+        int16_t x2 = x + w;
+        int16_t y2 = y + h;
         int16_t ox2 = o.x + (int16_t)o.w;
         int16_t oy2 = o.y + (int16_t)o.h;
         x = (x < o.x) ? x : o.x;
@@ -47,12 +47,8 @@ struct Rect {
     Rect clipped(const Rect& bounds) const {
         int16_t cx = (x > bounds.x) ? x : bounds.x;
         int16_t cy = (y > bounds.y) ? y : bounds.y;
-        int16_t cx2 = (x + (int16_t)w < bounds.x + (int16_t)bounds.w)
-                        ? x + (int16_t)w
-                        : bounds.x + (int16_t)bounds.w;
-        int16_t cy2 = (y + (int16_t)h < bounds.y + (int16_t)bounds.h)
-                        ? y + (int16_t)h
-                        : bounds.y + (int16_t)bounds.h;
+        const int32_t cx2 = x + w < bounds.x + bounds.w ? x + w : bounds.x + bounds.w;
+        const int32_t cy2 = y + h < bounds.y + bounds.h ? y + h : bounds.y + bounds.h;
         if (cx2 <= cx || cy2 <= cy) return {0, 0, 0, 0};
         return {cx, cy, (uint16_t)(cx2 - cx), (uint16_t)(cy2 - cy)};
     }
@@ -115,18 +111,19 @@ public:
     uint16_t* buffer()             { return m_buffer; }
     const uint16_t* buffer() const { return m_buffer; }
 
-    /** Get a pointer to the start of a specific row. */
+    // A widget borrows a clipped view. Its rows can be farther apart than width().
+    // Prefer the drawing methods to raw access, especially for partially visible widgets.
     uint16_t* row(uint16_t y) {
-        return m_buffer + (uint32_t)y * m_width;
+        if (y < m_clip.y || y >= m_clip.y + m_clip.h) return nullptr;
+        return pixelAt(m_clip.x, y);
     }
 
-    /** Get/set a single pixel (no bounds check — be careful). */
     uint16_t getPixel(int16_t x, int16_t y) const {
-        return m_buffer[(uint32_t)y * m_width + x];
+        return m_clip.contains(x, y) ? *pixelAt(x, y) : 0;
     }
     void setPixel(int16_t x, int16_t y, uint16_t color) {
-        if (x < 0 || y < 0 || x >= m_width || y >= m_height) return;
-        m_buffer[(uint32_t)y * m_width + x] = color;
+        if (!m_clip.contains(x, y)) return;
+        *pixelAt(x, y) = color;
         markDirty({x, y, 1, 1});
     }
 
@@ -165,8 +162,7 @@ public:
 
     /**
      * Draw a text string.
-     * Uses a simple built-in 5x7 font. For fancier text, use the
-     * HAL driver's text engine via Canvas::drawTextEx().
+     * Uses a simple built-in 5x7 font.
      *
      * @param x, y   Top-left position.
      * @param text    Null-terminated string.
@@ -236,19 +232,24 @@ private:
     uint16_t* m_buffer   = nullptr;
     uint16_t  m_width    = 0;
     uint16_t  m_height   = 0;
-    bool      m_psram    = false;
+    uint16_t  m_stride   = 0;
+    Rect      m_clip     = {}; // Visible region in local coordinates.
+    bool      m_borrowed = false;
     bool      m_dirty    = false;
     Rect      m_dirtyRect = {};
 
-    /** Clamp a draw rect to canvas bounds, return false if fully clipped. */
-    bool clipRect(int16_t& x, int16_t& y, uint16_t& w, uint16_t& h) const;
+    friend class Scene;
+    // Only valid while drawing a widget. The framebuffer owns the pixels.
+    Canvas(Canvas& parent, const Rect& bounds);
+    uint16_t* pixelAt(int16_t x, int16_t y) const {
+        return m_buffer + (uint32_t)(y - m_clip.y) * m_stride + (x - m_clip.x);
+    }
 };
 
 // ── Canvas Pool ──────────────────────────────────────────────────
 
 /**
- * Pre-allocated pool of canvases.
- * Avoids heap fragmentation from repeated alloc/free of sprite buffers.
+ * Fixed set of canvas handles. Pixels are allocated on acquire and freed on release.
  */
 class CanvasPool {
 public:

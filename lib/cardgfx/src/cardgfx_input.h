@@ -34,9 +34,14 @@ namespace Key {
 
 namespace Mod {
     constexpr uint8_t NONE  = 0x00;
-    constexpr uint8_t SHIFT = 0x01;
+    constexpr uint8_t SHIFT_KEY = 0x01;
+#ifndef SHIFT
+    constexpr uint8_t SHIFT = SHIFT_KEY; // Legacy spelling when the driver macro is absent.
+#endif
     constexpr uint8_t FN    = 0x02;
     constexpr uint8_t OPT   = 0x04;
+    constexpr uint8_t CTRL  = 0x08;
+    constexpr uint8_t ALT   = 0x10;
 }
 
 // ── Event Types ──────────────────────────────────────────────────
@@ -62,9 +67,11 @@ struct InputEvent {
     bool isRepeat() const { return type == EventType::KeyRepeat; }
     bool isPrintable() const { return character >= 32 && character < 127; }
 
-    bool hasShift() const { return modifiers & Mod::SHIFT; }
+    bool hasShift() const { return modifiers & Mod::SHIFT_KEY; }
     bool hasFn() const    { return modifiers & Mod::FN; }
     bool hasOpt() const   { return modifiers & Mod::OPT; }
+    bool hasCtrl() const  { return modifiers & Mod::CTRL; }
+    bool hasAlt() const   { return modifiers & Mod::ALT; }
 };
 
 // ── Action Binding ───────────────────────────────────────────────
@@ -90,7 +97,7 @@ public:
     InputManager();
 
     /**
-     * Initialize the keyboard hardware.
+     * Verify the keyboard initialized by M5Cardputer.begin().
      */
     bool init();
 
@@ -120,11 +127,20 @@ public:
      * Clear all pending events.
      */
     void clearEvents();
+    void cancelRepeat() { m_repeatKey = Key::NONE; m_repeatActive = false; }
 
     // ── Key State ────────────────────────────────────────────────
 
     /** Is a key currently held down? */
     bool isKeyDown(uint8_t key) const;
+
+    /** Ignore selections while Back is held or from events already queued at G0. */
+    bool isBackActive() const { return isKeyDown(Key::ESCAPE) || m_queuedAtG0; }
+
+    /** Include modifiers and G0 when checking for a clean press or release. */
+    bool allKeysUp() const { return m_heldCount == 0; }
+    bool isOnlyKeyDown(uint8_t key) const;
+    bool isOnlyKeyPressed(uint8_t key) const { return m_wasAllUp && isOnlyKeyDown(key); }
 
     /** Was a key just pressed this frame? */
     bool isKeyPressed(uint8_t key) const;
@@ -176,6 +192,12 @@ private:
     static constexpr uint16_t KEY_COUNT = 256;  // Full byte range
     uint8_t m_keyCurrent[KEY_COUNT / 8] = {};  // Bitfield: currently held
     uint8_t m_keyPrevious[KEY_COUNT / 8] = {}; // Bitfield: previous frame
+    // Printable keyboard usages end at 0x38 (slash). Map at press time only.
+    uint8_t m_keyByHid[0x39] = {};
+    uint8_t m_heldCount = 0;
+    bool m_wasAllUp = true;
+    uint8_t m_pendingAtG0 = 0;
+    bool m_queuedAtG0 = false;
 
     void setKeyState(uint8_t key, bool down);
     bool getKeyState(const uint8_t* bitfield, uint8_t key) const;
