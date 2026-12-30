@@ -3,7 +3,7 @@ Run the following from the project root with Python 3.11 and Clang with C++20.
 
     pio run -e cardputer-adv
     python3 tools/test_host.py
-    python3 -m unittest discover -s test -p 'test_firmware.py' -v
+    python3 -m unittest discover -s test -p 'test_*.py' -v
     python3 tools/verify_firmware.py
     python3 tools/verify_firmware.py bin/cardputer-adv
 
@@ -45,9 +45,12 @@ time. A positional directory also requires the OTA initializer, manifest and
 SHA256SUMS. Use --raw-build DIR only for unpackaged builds. Build timestamps
 and paths can change binary hashes between builds.
 
-The deterministic fixtures in stubs/esp_random.h and stubs/imu.h test software
-behavior only. They cannot assess entropy, sensor health, timing, battery use
-or delivery to a USB host. See the stock-device checklist in README.md.
+test_compare.py checks that the extended verifier rejects an empty fixture
+stream even when Python runs with optimization enabled.
+
+The deterministic fixtures in host/stubs/esp_random.h and host/stubs/imu.h
+test software behavior only. They cannot assess entropy, sensor health, timing,
+battery use or delivery to a USB host. See the stock-device checklist in README.md.
 
 Optional extended checks
 

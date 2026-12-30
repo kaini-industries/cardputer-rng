@@ -11,7 +11,7 @@ Flip a coin, roll a d100, or explore a 256-byte random key on a stock [M5Stack C
 [See all 12 simulated screens](docs/images/adv-screens.png), rendered from the 240 × 135 framebuffer with test data.
 
 > [!WARNING]
-> **Upgrading from v0.2?** Leave the expansion bus disconnected. The old transistor circuit can exceed the [ESP32-S3 GPIO voltage limit](https://docs.espressif.com/projects/esp-faq/en/latest/hardware-related/hardware-design.html#what-is-the-voltage-tolerance-of-gpios-of-esp-chips). Power off the board and unplug USB before removing any old wiring.
+> **Upgrading from v0.1 or v0.2?** Leave the expansion bus disconnected. The old transistor circuit can exceed the [ESP32-S3 GPIO voltage limit](https://docs.espressif.com/projects/esp-faq/en/latest/hardware-related/hardware-design.html#what-is-the-voltage-tolerance-of-gpios-of-esp-chips). Power off the board and unplug USB before removing any old wiring.
 
 ## Install
 
@@ -101,7 +101,7 @@ source .venv/bin/activate
 python -m pip install platformio==6.1.18
 pio run -e cardputer-adv
 python tools/test_host.py
-python -m unittest discover -s test -p 'test_firmware.py' -v
+python -m unittest discover -s test -p 'test_*.py' -v
 python tools/verify_firmware.py
 python tools/verify_firmware.py bin/cardputer-adv
 ```
@@ -112,7 +112,7 @@ After changing firmware sources, rebuild with PlatformIO. Run `python tools/veri
 
 ### What has been checked
 
-All six [C++ host suites](test/README) and 13 Python packaging tests passed. To repeat the optional extended checks after building, run `python test/extended/check_host.py`. They covered 1,000 simulated play sessions, 28,027 screen comparisons, 4,096 key generations against an independent reference, and USB interruption and retry. The game tests use deliberately balanced inputs.
+The [automated tests](test/README) include six C++ host suites and Python checks for firmware packaging and the extended verifier. To repeat the optional extended checks after building, run `python test/extended/check_host.py`. They covered 1,000 simulated play sessions, 28,027 screen comparisons, 4,096 key generations against an independent reference, and USB interruption and retry. The game tests use deliberately balanced inputs.
 
 On a Cardputer ADV, a temporary test build fed switch events through the ADV keyboard driver and checked the rendered pixels. Tapping **backtick** once returned to the die picker, holding it stayed there, and two taps returned to the main menu. The original **Fn + backtick** shortcut worked too. The test also checked all seven dice, cancelling key generation, paging, the four `+IMU` headers, and leaving the USB prompt without sending a key. It did not measure physical key response, LCD quality, or battery life.
 
