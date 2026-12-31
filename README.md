@@ -1,10 +1,18 @@
 # Cardputer ADV RNG
 
-[![Cardputer ADV firmware](https://github.com/kaini-industries/cardputer-rng/actions/workflows/firmware.yml/badge.svg?branch=main)](https://github.com/kaini-industries/cardputer-rng/actions/workflows/firmware.yml)
+[![Cardputer ADV firmware](https://github.com/kaini-industries/cardputer-rng/actions/workflows/firmware.yml/badge.svg?branch=codex%2Fadv-v0.8.1)](https://github.com/kaini-industries/cardputer-rng/actions/workflows/firmware.yml)
 
 Generate a 256-byte random key on an [M5Stack Cardputer ADV](https://docs.m5stack.com/en/core/Cardputer-Adv) and print one or two matching pads over the Grove port. Choose **00–49** or **1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ**. Key generation, coin flips and dice work on battery without a printer or network connection.
 
-[v0.8 Launcher BIN](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.8/Cardputer-RNG-ADV-v0.8.bin) · [v0.8 standalone ZIP](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.8/cardputer-adv-v0.8-firmware.zip) · [Release notes](https://github.com/kaini-industries/cardputer-rng/releases/tag/v0.8) · [Install](#install) · [Grove wiring and printing](#print-a-pad-over-grove) · [Controls](#controls) · [Build and test](#build-and-test)
+[v0.8.1-preview.1 Launcher BIN](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.8.1-preview.1/Cardputer-RNG-ADV-v0.8.1-preview.1.bin) · [v0.8.1-preview.1 standalone ZIP](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.8.1-preview.1/cardputer-adv-v0.8.1-preview.1-firmware.zip) · [Release notes](https://github.com/kaini-industries/cardputer-rng/releases/tag/v0.8.1-preview.1) · [Install](#install) · [Grove wiring and printing](#print-a-pad-over-grove) · [Controls](#controls) · [Build and test](#build-and-test)
+
+## ADV maintenance preview v0.8.1-preview.1
+
+This ADV-only prerelease is for testing with disposable results. [v0.8](https://github.com/kaini-industries/cardputer-rng/releases/tag/v0.8) remains the stable release.
+
+- On a result screen, press and release **Enter** alone to replace the result. Overlapping it with **P** or **U** preserves the result and remaining print allowance.
+- Startup checks that the keyboard can interrupt the processor and clears old events after a restart. G0 blocks queued selections until the reader consumes them.
+- The keyboard reader retries a failed event or status transfer once. If it still cannot service the keyboard during use or detects a queue overflow, the app stops before the next output step, clears the result and displays **Keyboard read failed**. Restart before continuing. Already submitted bytes cannot be recalled.
 
 ## Night Relay in v0.8
 
@@ -39,17 +47,17 @@ Printing has been tested in simulation only. Before connecting a printer, [check
 > [!WARNING]
 > **Upgrading from v0.1 or v0.2?** Leave the expansion bus disconnected. The old transistor circuit can exceed the [ESP32-S3 GPIO voltage limit](https://docs.espressif.com/projects/esp-faq/en/latest/hardware-related/hardware-design.html#what-is-the-voltage-tolerance-of-gpios-of-esp-chips). Power off the board and unplug USB before removing any old wiring.
 
-This build targets the **Cardputer ADV only**. Back up anything you want to keep on the board before changing firmware. The old CoreS3 build used a different partition layout. [SHA-256 checksums](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.8/SHA256SUMS) cover the v0.8 firmware and preview downloads.
+This build targets the **Cardputer ADV only**. Back up anything you want to keep on the board before changing firmware. The old CoreS3 build used a different partition layout. [SHA-256 checksums](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.8.1-preview.1/SHA256SUMS) cover the v0.8.1-preview.1 BIN and ZIP.
 
 ### Keep bmorcelli Launcher
 
-Copy [`Cardputer-RNG-ADV-v0.8.bin`](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.8/Cardputer-RNG-ADV-v0.8.bin) to your SD card. Install it from [Launcher](https://github.com/bmorcelli/Launcher) and leave **Boot to Launcher** enabled. The app runs from internal flash once installed. The standalone flash and PlatformIO upload instructions below replace Launcher.
+Copy [`Cardputer-RNG-ADV-v0.8.1-preview.1.bin`](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.8.1-preview.1/Cardputer-RNG-ADV-v0.8.1-preview.1.bin) to your SD card. Install it from [Launcher](https://github.com/bmorcelli/Launcher) and leave **Boot to Launcher** enabled. The app runs from internal flash once installed. The standalone flash and PlatformIO upload instructions below replace Launcher.
 
-The Launcher BIN matches [`firmware.bin`](bin/cardputer-adv/firmware.bin) in the v0.8 checkout. It uses **752,752 bytes**, leaving **33,680 bytes free** in a 768 KiB slot. Slot sizes depend on your installed apps. Check the image with `python3 tools/verify_firmware.py --slot-size 0xc0000 bin/cardputer-adv` from the project root. Substitute your slot size in bytes if it differs.
+The Launcher BIN matches [`firmware.bin`](bin/cardputer-adv/firmware.bin) in the v0.8.1-preview.1 checkout. It uses **754,272 bytes**, leaving **32,160 bytes free** in a 768 KiB slot. Slot sizes depend on your installed apps. Check the image with `python3 tools/verify_firmware.py --slot-size 0xc0000 bin/cardputer-adv` from the project root. Substitute your slot size in bytes if it differs.
 
 ### Standalone installation
 
-1. Extract the [v0.8 standalone ZIP](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.8/cardputer-adv-v0.8-firmware.zip) and open the extracted folder in a terminal, or use [`bin/cardputer-adv/`](bin/cardputer-adv/) in the v0.8 checkout. Keep the four images, manifest and checksums from the same build together.
+1. Extract the [v0.8.1-preview.1 standalone ZIP](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.8.1-preview.1/cardputer-adv-v0.8.1-preview.1-firmware.zip) and open the extracted folder in a terminal, or use [`bin/cardputer-adv/`](bin/cardputer-adv/) in the v0.8.1-preview.1 checkout. Keep the four images, manifest and checksums from the same build together.
 2. Connect the ADV with a USB data cable. If it doesn't enter [download mode](https://docs.m5stack.com/en/core/Cardputer-Adv#download-mode), switch it off, hold **G0** while connecting USB, then release G0 once it powers up.
 3. With [esptool 5](https://docs.espressif.com/projects/esptool/en/latest/esp32s3/esptool/basic-commands.html) installed, replace `PORT` with the ADV's serial port and flash the matching image set.
 
@@ -140,7 +148,7 @@ Use **`;`** to move up and **`.`** to move down. Hold either key to repeat. **En
 | Die picker | Choose d4, d6, d8, d10, d12, d20, or d100. Press **Enter** for one die or **2** for a pair. | Returns to the main menu. |
 | Dice result | **Enter** rerolls the same number and size of dice. **Space** opens the die picker. | Returns to the die picker. Press again for the main menu. |
 | Generate Key | Generation starts immediately. | Cancels generation, clears the partial result, and returns to the menu. |
-| Key display | **Space** changes format. **Comma** and **slash** change pages. **P** opens print setup. **Enter** replaces the result. | Clears the result and returns to the menu. |
+| Key display | **Space** changes format. **Comma** and **slash** change pages. **P** opens print setup. Press and release **Enter** alone to replace the result. | Clears the result and returns to the menu. |
 | Grove Print | **Space** changes format. **1/2** selects copies. **B** changes baud. **T** sends a test. **Y** prints. **N** cancels or stops. | Stops printing, clears the result and returns to the menu. |
 | USB export | Press and release **U** alone, then **Y** alone to confirm. **N** cancels or stops and keeps the result. | Stops the export, clears the result, and returns to the menu. |
 
@@ -202,15 +210,19 @@ After changing firmware sources, rebuild with PlatformIO. Run `python tools/veri
 
 ### What has been checked
 
-A temporary Night Relay test build passed [61 checks on a USB-powered ADV](docs/entropy-sources.md#verification) using the onboard sensors, display and simulated key presses.
+A temporary v0.8 Night Relay test build passed [61 checks on a USB-powered ADV](docs/entropy-sources.md#verification) using the onboard sensors, display and simulated key presses.
 
-The [automated tests](test/README) include seven C++ host suites and Python checks for firmware packaging and the extended verifier. The printer tests check both pad formats, matching copies, the two-copy limit, cancellation, simulated UART failures and keyboard confirmation. To repeat the optional extended checks after building, run `python test/extended/check_host.py`. They covered 1,000 simulated play sessions, 28,027 screen comparisons, 4,096 key generations against an independent reference, and USB interruption and retry. The game tests use deliberately balanced inputs.
+The [automated tests](test/README) include nine C++ host suites and Python checks for firmware packaging and the extended verifier. The printer tests check both pad formats, matching copies, the two-copy limit, cancellation, simulated UART failures and keyboard confirmation. To repeat the optional extended checks after building, run `python test/extended/check_host.py`. They covered 1,000 simulated play sessions, 28,027 screen comparisons, 4,096 key generations against an independent reference, and USB interruption and retry. The game tests use deliberately balanced inputs.
 
 The v0.5 simulations check all six ways to finish a best-of-three match, rematches, both celebrations, and pairs at every die size up to `100 + 100`. They also exercise the ADV keyboard driver with simulated key presses. These new game modes still need a physical playtest.
 
 On a Cardputer ADV, a temporary **v0.4** test build fed switch events through the ADV keyboard driver and checked the rendered pixels. It confirmed one-key Back, **Fn + backtick**, all seven single dice, cancelling key generation, paging, the four `+IMU` headers, and leaving the USB prompt without sending a key.
 
 ### Try it on the board
+
+- Start with the printer disconnected. After a cold boot and a Launcher restart, verify that the first fresh key works and no selection occurs on its own. On Sources, press G0 with a selection queued and check that you return to the menu.
+- With a disposable result, try overlapping Enter with P and then U. Verify that the fingerprint stays unchanged and output stays idle. Release all keys and try Enter alone.
+- Test USB and printing separately with disposable data. After confirming a transfer, try N, backtick and G0 on separate runs. Check that output stops. If the keyboard stops responding, end the test and record the sequence.
 
 - Boot on battery and watch the rain give way to the menu. Boot again over USB and hold **Enter** during the rain. The menu should stay on **Generate Key** without starting a request.
 - Highlight **Roll Dice**, tap **E**, then try **Space** twice. The labels should keep updating while the trails are hidden. Tap backtick and check that **Roll Dice** stays selected. Reopen Sources and tap **Enter** to generate a disposable key.

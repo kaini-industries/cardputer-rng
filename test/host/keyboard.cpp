@@ -11,7 +11,7 @@ void testStartup() {
         assert(M5Cardputer.Display.message == "Keyboard init failed");
     };
 
-    std::puts("Simulating a missing keyboard (one driver error expected)");
+    std::puts("Simulating a missing keyboard");
     bus.respond = false;
     expectFailure();
     assert(!keyboardInterrupt);
@@ -244,6 +244,18 @@ void testConsent() {
     assert(fillCount == 1);
     for (int i = 0; i < 7; ++i) loop();
     assert(fillCount == 8 && fillBytes == KeySession::SIZE && Serial.sent.empty());
+
+    // Both press and release orders matter because the ADV reports only
+    // one switch per frame. No chord may discard the displayed result.
+    constexpr int p = 52;
+    for (int other : {p, u, space, period, fn, ctrl, shift, opt, alt}) {
+        expectNoSend({enter, other, -other, -enter});
+        expectNoSend({enter, other, -enter, -other});
+        expectNoSend({other, enter, -enter, -other});
+        expectNoSend({other, enter, -other, -enter});
+        for (int i = 0; i < 10; ++i) loop();
+        assert(fillCount == 8 && !Serial1 && Serial1.sent.empty());
+    }
 
     // The reader reports Y alone on frame three with N still queued.
     expectNoSend({u, -u, y, n, -n, -y});

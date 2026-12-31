@@ -1,8 +1,9 @@
 #pragma once
 #include <Arduino.h>
 #include <cassert>
+#include <esp_err.h>
 
-constexpr int UART_NUM_1 = 1, ESP_OK = 0;
+constexpr int UART_NUM_1 = 1;
 constexpr unsigned pdMS_TO_TICKS(unsigned ms) { return ms; }
 
 inline int uart_wait_tx_done(int port, unsigned timeout) {

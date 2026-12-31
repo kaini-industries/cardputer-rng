@@ -1,4 +1,5 @@
 #include "cardgfx_input.h"
+#include "cardgfx_hal.h"
 #include <M5Cardputer.h>
 #if __has_include(<utility/Adafruit_TCA8418/Adafruit_TCA8418_registers.h>)
 #include <utility/Adafruit_TCA8418/Adafruit_TCA8418_registers.h>
@@ -45,7 +46,12 @@ static uint8_t navigationKey(uint8_t key) {
 void InputManager::poll() {
     memcpy(m_keyPrevious, m_keyCurrent, sizeof(m_keyCurrent));
     memset(m_keyCurrent, 0, sizeof(m_keyCurrent));
-    M5Cardputer.update();
+    // The checked reader is installed separately, so the library's
+    // automatic keyboard updates are disabled.
+    M5.update();
+    M5Cardputer.Keyboard.updateKeyList();
+    if (HAL::keyboardFailed()) return;
+    M5Cardputer.Keyboard.updateKeysState();
     const bool g0 = M5Cardputer.BtnA.isPressed();
 
 #ifdef TCA8418_REG_CFG
@@ -57,7 +63,8 @@ void InputManager::poll() {
         uint8_t count;
         m_pendingAtG0 = readKeyboardRegister(TCA8418_REG_KEY_LCK_EC, count)
                             ? count & 0x0f : UINT8_MAX;
-    } else if (m_pendingAtG0) {
+    } else if (m_pendingAtG0 && HAL::detail::adv.consumed) {
+        // Only a dequeued event advances the guard against pre-G0 input.
         --m_pendingAtG0;
     }
 #endif

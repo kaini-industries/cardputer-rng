@@ -10,6 +10,7 @@ enum class board_t { board_M5Cardputer, board_M5CardputerADV };
 }
 inline struct Board {
     m5::IMU_Class Imu;
+    void update() {}
     size_t getDisplayCount() const { return 1; }
     m5::board_t type = m5::board_t::board_M5CardputerADV;
     m5::board_t getBoard() const { return type; }
@@ -22,6 +23,8 @@ struct Keyboard_Class {
         std::vector<uint8_t> hid_keys;
     } state, reported;
     int previous = 0;
+    void updateKeyList() {}
+    void updateKeysState() {}
     int isPressed() const {
         return state.word.size() + state.hid_keys.size() + state.fn + state.shift
              + state.opt + state.ctrl + state.alt;

@@ -1,7 +1,8 @@
 #pragma once
 
-// Run the app with the pinned ADV keyboard reader, interrupt and register FIFO.
+// Run the app with the shipping ADV keyboard reader, interrupt and register FIFO.
 #include "main.cpp"
+#include <cardgfx_adv_keyboard.h>
 #include <esp_random.h>
 #include <utility/Keyboard/KeyboardReader/IOMatrix.h>
 #include <cassert>
@@ -13,7 +14,12 @@ void IOMatrixKeyboardReader::update() {}
 
 namespace CardGFX::HAL {
 bool init(uint8_t, uint8_t) {
-    M5Cardputer.begin();
+    M5Cardputer.begin(false);
+    if (!AdvKeyboardReader::install()) {
+        detail::startupError = "Keyboard init failed";
+        return false;
+    }
+    detail::startupError = nullptr;
     return true;
 }
 void clear(uint16_t) {}

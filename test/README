@@ -7,7 +7,7 @@ Run the following from the project root with Python 3.11 and Clang with C++20.
     python3 tools/verify_firmware.py --slot-size 0xc0000
     python3 tools/verify_firmware.py --slot-size 0xc0000 bin/cardputer-adv
 
-The seven C++ host suites use AddressSanitizer and UndefinedBehaviorSanitizer.
+The nine C++ host suites use AddressSanitizer and UndefinedBehaviorSanitizer.
 They compile the project's sources with synthetic peripherals in host/stubs
 and host/keyboard_stubs. The runner also checks both header include orders.
 Set CXX to choose a different compatible compiler. No board is required.
@@ -41,8 +41,10 @@ Set CXX to choose a different compatible compiler. No board is required.
                  bounds and cadence, quiet and still modes, single polling,
                  sensor-value-independent pixels, and both hex pages after
                  replaying identical inputs through the two generation paths.
-  keyboard.cpp   Runs the pinned ADV keyboard reader with a simulated TCA8418.
-                 One driver error is expected during the missing-device test.
+  keyboard.cpp   Runs the shipping ADV keyboard reader with a simulated TCA8418.
+                 Checks all four orders of pressing and releasing Enter with
+                 each of nine other keys. The app suite also checks that the
+                 displayed result and remaining print allowance survive.
                  Checks held Enter to skip startup, modifiers, one-key Back,
                  both orders of Fn and backtick,
                  two taps with Fn held, overlapping Back and Enter presses,
@@ -51,6 +53,13 @@ Set CXX to choose a different compatible compiler. No board is required.
                  scoring, USB and printer confirmation, and keyboard cancellation.
                  Exercises the E shortcut, overlapping keys, Space, menu selection
                  restoration, cancellation and radio shutdown in Sources.
+
+  board.cpp      Checks the ADV-only guard, cold and warm initialization,
+                 missing hardware and interrupt registration failures.
+  adv_faults.cpp Exercises all 56 switches and the interrupt-driven reader.
+                 Checks stale input on restart, retries, queue overflow,
+                 G0 with pending input, empty polls, and stopping USB and
+                 printer output on cancellation or persistent bus errors.
 
 test_firmware.py checks that packaging rejects incomplete releases, damaged
 or incompatible images, stale builds and oversized Launcher apps when a slot

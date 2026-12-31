@@ -27,9 +27,43 @@ def test_keyboard(flags, sources, tmp):
         subprocess.run([flags[0], *includes, *flags[1:], "-funsigned-char", "-x", "c++",
                         "-fsyntax-only", "-"], check=True, text=True,
                        input=f"#include <{first}>\n#include <{second}>\n")
-    subprocess.run([flags[0], *includes, *flags[1:], "-funsigned-char",
-                    HOST / "keyboard.cpp", *sources, *reader, "-o", exe], check=True)
+    # Link all three suites against the same keyboard and app objects.
+    compile_flags = [flags[0], *includes, *flags[1:], "-funsigned-char"]
+    objects = []
+    for i, source in enumerate([*sources, *reader]):
+        obj = Path(tmp) / f"keyboard-{i}.o"
+        subprocess.run([*compile_flags, "-c", source, "-o", obj], check=True)
+        objects.append(obj)
+    subprocess.run([*compile_flags, HOST / "keyboard.cpp", *objects, "-o", exe], check=True)
     subprocess.run([exe], check=True)
+
+    # Only the startup and bus fault tests use the real HAL. The original
+    # keyboard fixture substitutes a display recorder and defines its own stubs.
+    for source in (GFX / "cardgfx_hal.cpp", HOST / "keyboard_stubs/unused_matrix.cpp"):
+        obj = Path(tmp) / f"{source.stem}.o"
+        subprocess.run([*compile_flags, "-c", source, "-o", obj], check=True)
+        objects.append(obj)
+    board = Path(tmp) / "board"
+    subprocess.run([*compile_flags, HOST / "board.cpp", *objects, "-o", board], check=True)
+    for model in ("cold", "warm"):
+        subprocess.run([board, model], check=True)
+        subprocess.run([board, model, "fail"], check=True)
+    faults = Path(tmp) / "adv_faults"
+    subprocess.run([*compile_flags, HOST / "adv_faults.cpp", *objects, "-o", faults], check=True)
+    subprocess.run([faults, "warm", "keys", "clean"], check=True)
+    for model in ("cold", "warm"):
+        subprocess.run([faults, model, "g0", "empty"], check=True)
+    for mode in ("clean", "retry", "stuck"):
+        for model in ("cold", "warm"):
+            for check in ("status", "g0"):
+                subprocess.run([faults, model, check, mode], check=True)
+        for check in ("flush", "count"):
+            subprocess.run([faults, "warm", check, mode], check=True)
+        for output in ("usb", "printer"):
+            stops = ("event", "status", "write", "overflow") if mode == "stuck" else ("n", "back", "g0")
+            for stop in stops:
+                subprocess.run([faults, "cold", output, mode, stop], check=True)
+    print("ADV key map, IRQ race, startup, queue and output checks passed under bus faults.", flush=True)
 
 
 def main():

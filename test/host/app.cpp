@@ -700,6 +700,30 @@ void testPrint() {
     assert(!Serial1 && Serial1.sent == partial && partial.find("END") == std::string::npos);
     assert(panel == original && Serial.sent.empty() && fillCount == draws);
 
+    // Exactly one matching slip remains. Chords must preserve the result,
+    // including the fingerprint, page, selected format and copy budget.
+    auto& keys = M5Cardputer.Keyboard.state;
+    for (char other : {'p', 'u', ' ', '/', '.', 'n'}) {
+        keys.hid_keys = {0x28};
+        keys.word = {other};
+        frames(20);
+        keys.hid_keys.clear();
+        frames(4);
+        keys = {};
+        frames(10);
+        assert(panel == original && fillCount == draws && Serial1.sent == partial && Serial.sent.empty());
+    }
+    keys.hid_keys = {0x28};
+    frames(15);
+    assert(panel == original && fillCount == draws);
+    keys.shift = true;
+    loop();
+    keys.shift = false;
+    loop();
+    keys = {};
+    frames(10);
+    assert(panel == original && fillCount == draws);
+
     // A fresh prompt cannot change the format or request a second pair.
     for (int i = 0; i < 4; ++i) press(' ');
     checkTitle("ALPHANUM", "1/1");

@@ -2,7 +2,7 @@
   "environment": "cardputer-adv",
   "chip": "esp32s3",
   "flash_bytes": 8388608,
-  "source_sha256": "e5e7c5e34da4738cb9adde4b351c923816ec3a62db83cd430c22c97e497f1771",
+  "source_sha256": "2a24c0fa7990800c200e34254917801a453c571106403b1ca6e61e33731b8673",
   "platformio_ini_sha256": "a7307b667a6ae57137cc5fa5917299fd3218ea0a83c17226f19bc9c16ea69b83",
   "partitions": {
     "nvs": {
@@ -54,8 +54,8 @@
     },
     "firmware.bin": {
       "offset": 65536,
-      "size": 752752,
-      "sha256": "d0323344f987b4a8fe5eaf3e0a97bfa0a5b48665b36479837c9e729c8040f231"
+      "size": 754272,
+      "sha256": "7138e16ef67c53792d419d9ad82de8879e695ae6621c6951b8439f5b45c46585"
     }
   }
 }
