@@ -80,11 +80,14 @@ class CompareAdvTests(unittest.TestCase):
             with self.subTest(count=count):
                 for row in self.rows[1::2]:
                     row.update(sky_transfers=count, sky_total_us=count * 5560,
-                               work_total_us=max(950000, count * 5560))
+                               sky_max_gap_us=max(102000, row["active_us"] // count),
+                               sky_p95_us=5560 if count == 1 else 5600,
+                               work_total_us=271680 + count * 5560)
                 self.assertIn("sky_hz", self.review())
         # Even equally slow images must fail when they both skip most updates.
         for row in self.rows:
-            row.update(sky_transfers=61, sky_total_us=61 * 5560, work_total_us=950000)
+            row.update(sky_transfers=61, sky_total_us=61 * 5560, work_total_us=950000,
+                       sky_max_gap_us=170000)
         self.assertEqual(self.review(), ["sky_hz"])
 
     def test_small_boundary_difference_and_normal_timing_jitter_are_accepted(self):
@@ -93,15 +96,69 @@ class CompareAdvTests(unittest.TestCase):
         for count in (120, 121, 122, 123, 124):
             with self.subTest(count=count):
                 for row in self.rows[1::2]:
-                    row.update(sky_transfers=count, sky_total_us=count * 5560)
+                    row.update(sky_transfers=count, sky_total_us=count * 5560,
+                               work_total_us=271680 + count * 5560)
                 self.assertEqual(self.review(), [])
+
+    def test_one_extra_redraw_at_the_window_boundary(self):
+        # Recorded with the instrumented host harness, differing only by
+        # one millisecond of warmup before the 240-frame measurement.
+        for row in self.rows:
+            row.update(active_us=7921194, frame_p50_us=33002, frame_p95_us=33004,
+                       sky_transfers=118, sky_total_us=118 * 5001, sky_p50_us=5001,
+                       sky_p95_us=5001, sky_max_gap_us=99014, work_total_us=590476, work_p95_us=5003)
+        for row in self.rows[1:6:2]:
+            row.update(active_us=7921196, sky_transfers=119, sky_total_us=119 * 5001,
+                       work_total_us=595478)
+        groups = bench.measurements(map(json.dumps, self.rows), self.candidate, self.builds)
+        with redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(bench.compare(*groups), [])
+        for metric in ("work_total_us", "work_nontransfer_us", "sky_transfers", "sky_total_us"):
+            self.assertIn(metric, out.getvalue())
+        self.assertIn("+5002.00", out.getvalue())
+
+    def test_count_change_cannot_hide_extra_work_or_slower_transfers(self):
+        for row in self.rows[1:6:2]:
+            row.update(sky_transfers=121, sky_total_us=121 * 5560)
+        # Same total work despite one fewer transfer.
+        self.assertEqual(self.review(), ["work_nontransfer_us"])
+        for row in self.rows[1:6:2]:
+            row.update(sky_total_us=121 * 5660, work_total_us=271680 + 121 * 5660,
+                       sky_p50_us=5660, sky_p95_us=5700)
+        self.assertEqual(self.review(), ["sky_p50_us", "sky_p95_us", "sky_mean_us"])
+
+    def test_gap_accounts_for_both_ends_and_work_includes_nonpush_frames(self):
+        row = self.rows[1]
+        for gap in (10200, 66341):
+            with self.subTest(gap=gap), self.assertRaisesRegex(ValueError, "inconsistent sky gap"):
+                row["sky_max_gap_us"] = gap
+                self.review()
+        row["sky_max_gap_us"] = 66342
+        self.assertEqual(self.review(), [])
+        for remaining in (0, 117):
+            with self.subTest(remaining=remaining), self.assertRaisesRegex(ValueError, "inconsistent work total"):
+                row["work_total_us"] = row["sky_total_us"] + remaining
+                self.review()
+
+    def test_reported_costs_fit_the_gap_and_work_budgets(self):
+        row = self.rows[1]
+        # At most 122 * 66,342 microseconds can be inside transfer intervals.
+        row.update(sky_max_gap_us=66342, sky_total_us=8100000, work_total_us=8101000)
+        with self.assertRaisesRegex(ValueError, "inconsistent sky gap"):
+            self.review()
+        # The last 13 of 240 frames have work at least as large as p95.
+        row.update(work_p95_us=20000, work_total_us=200000, sky_total_us=122000,
+                   sky_p50_us=995, sky_p95_us=1005)
+        with self.assertRaisesRegex(ValueError, "inconsistent work total"):
+            self.review()
 
     def test_gap_and_work_are_checked_even_at_unchanged_frame_rate(self):
         self.rows[1]["sky_max_gap_us"] = 210000
         self.assertEqual(self.review(), ["sky_max_gap_us"])
         for row in self.rows[1:8:2]:
             row.update(work_total_us=1500000, work_p95_us=10000, overruns=2, sky_max_gap_us=137000)
-        self.assertEqual(self.review(), ["work_total_us", "work_p95_us", "sky_max_gap_us", "overruns"])
+        self.assertEqual(self.review(), ["work_total_us", "work_p95_us", "sky_max_gap_us",
+                                         "work_nontransfer_us", "overruns"])
 
     def test_duplicate_pairs_or_ids_across_images_are_rejected(self):
         self.rows[1]["run_id"] = self.rows[0]["run_id"]

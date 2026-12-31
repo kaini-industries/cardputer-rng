@@ -27,6 +27,19 @@ static bool matrixPinsFloat() {
     return ok;
 }
 
+static bool prepareAdvKeyboard() {
+    // A warm restart can retain the previous reader's configuration. Start
+    // with KE_IEN clear so InputManager's readback proves this boot reached
+    // enableInterrupts(), which follows attachment of the pinned reader's ISR.
+    auto& bus = M5Cardputer.In_I2C;
+    uint8_t cfg;
+    if (!bus.readRegister(0x34, TCA8418_REG_CFG, &cfg, 1, 400000)) return false;
+    if (!(cfg & TCA8418_REG_CFG_KE_IEN)) return true;
+    const uint8_t disabled = cfg & ~TCA8418_REG_CFG_KE_IEN;
+    return bus.writeRegister8(0x34, TCA8418_REG_CFG, disabled, 400000) &&
+           bus.readRegister(0x34, TCA8418_REG_CFG, &cfg, 1, 400000) && cfg == disabled;
+}
+
 bool init(uint8_t rotation, uint8_t brightness) {
     if (s_initialized) return true;
 
@@ -49,9 +62,7 @@ bool init(uint8_t rotation, uint8_t brightness) {
     const auto board = M5.getBoard();
     const bool adv = board == m5::board_t::board_M5CardputerADV;
     if (adv) {
-        // Read only the configuration register. Leave pending key events alone.
-        uint8_t value;
-        if (!M5Cardputer.In_I2C.readRegister(0x34, TCA8418_REG_CFG, &value, 1, 400000)) {
+        if (!prepareAdvKeyboard()) {
             detail::startupError = "ADV keyboard unavailable";
             return false;
         }

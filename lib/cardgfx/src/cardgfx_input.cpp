@@ -37,10 +37,22 @@ class MatrixReader final : public KeyboardReader {
     uint8_t down = 0, pending = 0;
     uint8_t single = 0;
     bool overlap = false;
+    // Only periodic samples count towards a stable release. A frame poll
+    // can occur immediately after the timer, even in the same millisecond.
+    static constexpr uint8_t RELEASE_SAMPLES = 2;
+    uint8_t backUp = RELEASE_SAMPLES, allUp = 0;
+    bool sawRelease = false;
 
-    void sample() {
+    void sample(bool periodic) {
         scanner.update();
         const auto& keys = scanner.keyList();
+        // A clean gap after the previous frame's single key can precede a
+        // new Enter in this frame. Never forgive a captured overlap.
+        if (!keys.empty()) allUp = 0;
+        else if (periodic && _key_list.size() == 1 && !sawRelease && ++allUp == RELEASE_SAMPLES) {
+            sawRelease = true;
+            single = 0;
+        }
         // Reject a hidden chord even if both keys went up before the next
         // frame. Ignore a continuing chord that the last frame already saw.
         if (keys.size() > 1 && _key_list.size() < 2) overlap = true;
@@ -54,6 +66,14 @@ class MatrixReader final : public KeyboardReader {
             if (key == BACK) now |= BACK_BIT;
             if (key == STOP) now |= STOP_BIT;
         }
+        // Accept the first Back immediately. Ignore contact rebound until
+        // the switch has been up for two consecutive 4 ms scans.
+        if (now & BACK_BIT) {
+            if (!(down & BACK_BIT) && backUp < RELEASE_SAMPLES) now &= ~BACK_BIT;
+            backUp = 0;
+        } else if (periodic && backUp < RELEASE_SAMPLES) {
+            ++backUp;
+        }
         pending |= now & ~down;
         down = now;
     }
@@ -62,7 +82,7 @@ class MatrixReader final : public KeyboardReader {
     // owns the scanner it is already taking a fresh sample for this frame.
     static void tick(void*) {
         if (scanning.test_and_set(std::memory_order_acquire)) return;
-        if (matrix) matrix->sample();
+        if (matrix) matrix->sample(true);
         scanning.clear(std::memory_order_release);
     }
 
@@ -71,7 +91,9 @@ class MatrixReader final : public KeyboardReader {
     }
 
 public:
-    bool ambiguous = false;
+    // Snapshots consumed by the frame thread only.
+    bool ambiguous = false, separated = false;
+    bool back = false, backAgain = false;
 
     void begin() override {
         _key_list.reserve(56);
@@ -93,14 +115,18 @@ public:
 
     void update() override {
         acquire();
-        sample();
+        sample(false);
         _key_list = scanner.keyList();
-        // Replay only missed cancel edges. Never synthesize an affirmative
-        // action or a second tap for an already observed held switch.
-        if (pending & ~down & BACK_BIT) _key_list.push_back(BACK);
+        // Back is an action. Replaying the coordinate would let a later
+        // Shift or Ctrl change a released Back into a tilde.
+        backAgain = back && (pending & BACK_BIT);
+        back = (pending | down) & BACK_BIT;
         if (pending & ~down & STOP_BIT) _key_list.push_back(STOP);
         pending = 0;
         ambiguous = overlap;
+        separated = sawRelease;
+        sawRelease = false;
+        allUp = 0;
         overlap = false;
         single = 0;
         scanning.clear(std::memory_order_release);
@@ -212,8 +238,17 @@ void InputManager::poll() {
     m_wasAllUp = allKeysUp();
     m_heldCount = M5Cardputer.Keyboard.isPressed() + g0;
 #ifdef CARDGFX_MATRIX_TIMER
-    // Block both a clean press and a clean release on this frame.
-    if (matrix && matrix->ambiguous && m_heldCount < 2) m_heldCount = 2;
+    const bool matrixBack = matrix && m_backKey == '`';
+    if (matrix) {
+        // Use the timer's all-up observation only for a new Enter. Output
+        // prompts still require the normal, distinct press/release frames.
+        if (state.enter && matrix->separated && !getKeyState(m_keyPrevious, Key::ESCAPE))
+            m_wasAllUp = true;
+        if (matrixBack && matrix->back) setKeyState(Key::ESCAPE, true);
+        // A released Back can be pending alongside a new physical key.
+        if ((matrix->ambiguous || (matrixBack && matrix->back)) && m_heldCount < 2)
+            m_heldCount = 2;
+    }
 #endif
     // M5Cardputer emits one word character per printable HID usage, in
     // order. Ctrl/Shift change that character while the usage stays fixed.
@@ -233,6 +268,11 @@ void InputManager::poll() {
             default: {
                 if (hid < 0x04 || hid >= sizeof(held) || character == state.word.end()) break;
                 uint8_t key = *character++;
+#ifdef CARDGFX_MATRIX_TIMER
+                // The debounced Back switch is handled above, independently
+                // of its current character and the states of other keys.
+                if (matrixBack && hid == 0x35) break;
+#endif
                 // The ADV reports one switch per frame. Recognize Back even
                 // when the backtick arrived first, then latch it until release.
                 if (state.fn && (key == '`' || key == '~')) {
@@ -261,7 +301,12 @@ void InputManager::poll() {
     const uint32_t now = millis();
     // All Escape sources share one bit. Prioritize cancellation over other
     // keys pressed in this frame, including Enter and export confirmation.
-    if (isKeyPressed(Key::ESCAPE)) {
+    bool backPressed = isKeyPressed(Key::ESCAPE);
+#ifdef CARDGFX_MATRIX_TIMER
+    // Two deliberate presses need not have an intervening UI frame.
+    if (matrixBack && matrix->backAgain && !g0) backPressed = true;
+#endif
+    if (backPressed) {
         pushEvent({EventType::KeyDown, Key::ESCAPE, 0, modifiers});
         cancelRepeat();
     }

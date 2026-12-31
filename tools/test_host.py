@@ -42,6 +42,13 @@ def test_keyboard(flags, sources, tmp):
     timed = Path(tmp) / "matrix_timing"
     subprocess.run([*compile_flags, HOST / "matrix_timing.cpp", *objects, "-o", timed], check=True)
     subprocess.run([timed], check=True)
+    board = Path(tmp) / "board"
+    subprocess.run([*compile_flags, HOST / "board.cpp", GFX / "cardgfx_hal.cpp",
+                    *objects, "-o", board], check=True)
+    for model in ("original", "cold", "warm"):
+        subprocess.run([board, model], check=True)
+        if model != "original":
+            subprocess.run([board, model, "fail"], check=True)
 
 
 def main():
@@ -85,11 +92,6 @@ def main():
                         subprocess.run([exe, model, stage], check=True)
                 print("Radio loss halted both boards across all 10 scenarios.", flush=True)
         test_keyboard(flags, firmware, tmp)
-        board = Path(tmp) / "board"
-        subprocess.run([flags[0], "-I" + str(HOST / "board_stubs"), *flags[1:],
-                        HOST / "board.cpp", GFX / "cardgfx_hal.cpp", "-o", board], check=True)
-        subprocess.run([board], check=True)
-        subprocess.run([board, "--original"], check=True)
 
 
 if __name__ == "__main__":

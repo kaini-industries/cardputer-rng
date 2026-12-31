@@ -15,15 +15,18 @@ They compile the project's sources with synthetic peripherals in host/stubs
 and host/keyboard_stubs. The runner also checks both header include orders.
 Set CXX to choose a different compatible compiler. No board is required.
 
-  board.cpp      Compiles the actual display HAL and startup checks with
-                 simulated board signatures. Checks both supported families,
-                 unknown boards, partial, fixed and tied signals, missing ADV
-                 keyboards, pin restoration and one-time initialization.
+  board.cpp      Runs the shipping HAL with both pinned keyboard readers.
+                 Checks unknown boards, partial, fixed and tied signals,
+                 missing ADV keyboards, pin restoration and one-time startup.
+                 Covers the first Enter on ADV cold and warm boots, retained
+                 configuration, failed and ignored writes, and reader failure
+                 before interrupt setup.
   matrix_timing.cpp
                  Checks brief N and Back presses at every millisecond offset
                  in 33 ms frames and during 66 ms redraws on the matrix.
-                 Exercises USB and Grove, held stops, hidden overlaps,
-                 timer initialization errors and callbacks after shutdown.
+                 Exercises USB and Grove, held stops, Back followed by Shift,
+                 Ctrl or Fn, release bounce, distinct taps, rapid Space then
+                 Enter, hidden overlaps, timer errors and late callbacks.
   key_session.cpp
                  Checks the eight hardware fills, independent accelerometer and
                  gyroscope reports, SHA-256 fingerprint and a known HMAC result,
@@ -83,7 +86,8 @@ Launcher and ZIP images and reject benchmark firmware and stale metadata.
 
 test_compare_adv.py exercises tools/compare_adv.py with synthetic runs.
 It checks cadence changes, long redraw gaps, overruns, repeated measurement
-IDs, mismatched instrumentation, paired slowdowns and baseline outliers. For
+IDs, mismatched instrumentation, paired slowdowns, baseline outliers, redraws
+at window boundaries and impossible timing records. For
 the physical v0.8 comparison required before stable, see adv_benchmark/README.md.
 
 test_compare.py checks that the extended verifier rejects an empty fixture
