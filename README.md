@@ -2,7 +2,7 @@
 
 Generate a 256-byte random key on the original M5Stack Cardputer, v1.1 or ADV and print one or two matching pads over the Grove port. Choose **00–49** or **1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ**. Key generation, coin flips and dice work on battery without a printer or network connection.
 
-**This branch is a preview.** All three models use one image. Automated tests cover simulated boards. Preview 4 still needs hands-on testing. Stable release requires a [physical ADV comparison](test/adv_benchmark/README.md) against [v0.8](https://github.com/kaini-industries/cardputer-rng/releases/tag/v0.8), the existing ADV-only release.
+**This branch is a preview.** All three models use one image. Automated tests cover simulated boards. Preview 5 still needs hands-on testing. Stable release requires a [physical ADV comparison](test/adv_benchmark/README.md) against [v0.8](https://github.com/kaini-industries/cardputer-rng/releases/tag/v0.8), the existing ADV-only release.
 
 [Launcher BIN](bin/cardputer-adv/firmware.bin) · [Standalone files](bin/cardputer-adv/) · [Install](#install) · [Grove printing](#print-a-pad-over-grove) · [Controls](#controls) · [Build and test](#build-and-test) · [Implementation and release plan](docs/universal-firmware.md)
 
@@ -16,15 +16,14 @@ On the original and v1.1, tap **E** to see the sun rise over the city. Hold **Sh
 
 ![Simulated original Cardputer showing the hardware RNG skyline](docs/images/original-sources-skyline.png)
 
-## Changes in the fourth universal preview
+## Changes in the fifth universal preview
 
-- On the original and v1.1, the sun rises once in 0.8 seconds. The chip and radio icons identify the hardware RNG and Bluetooth controller. The sunrise uses no random bytes and shows no sensor activity.
-- A brief break in a held **Back** press can no longer let **Enter** select another item. The matrix scanner also filters brief rebounds after release.
-- Sources remembers short **Space** taps between frames. A clean release between **Space** and **Enter** on a result also works across a slow redraw. Overlaps still block replacement and output confirmations still require separate presses.
-- At startup the ADV checks the keyboard controller and the ESP32-S3 interrupt configuration. A failed check stops startup with a keyboard error.
-- The [ADV benchmark](test/adv_benchmark/README.md) compares total work even when a redraw crosses a measurement boundary. It allows clock rounding and rejects inconsistent timing reports.
+- On the original and v1.1, a quick **Space** tap in Sources opens Details once. You can follow it with a second Space or **Enter**, including after **Shift + E**.
+- Overlapping G0 and backtick count as one Back action. A new Enter or E held through the end of a Back release can take effect on the next frame. Releasing that key early or pressing another key cancels it.
+- The ADV checks for stale keyboard events on startup and tracks queued keys across G0. A brief I²C error gets one retry. If the reader still cannot service the keyboard or detects an overflow, the app stops before the next output step, clears the result and shows **Keyboard read failed**. Restart before continuing. Bytes already sent cannot be recalled.
+- The [ADV comparison](test/adv_benchmark/README.md) measures rendering and transfer work on redraw frames. It checks timing reports against the maximum transfer gap and the test timeout. Use fresh v3 measurement builds for both sides.
 
-On both matrix models, **N** and **Back** are saved between screen updates. Only Sources also saves **Space**. Hold **Enter** long enough for a screen update, then release it. For two levels of navigation, wait for the first screen change before pressing **Back** again.
+On the original and v1.1, **N** and **Back** are saved between screen updates. Only Sources also saves **Space**. Hold **Enter** long enough for a screen update, then release it. For two levels of navigation, release both Back controls between presses.
 
 ## Night Relay on the ADV
 
@@ -65,7 +64,7 @@ Back up your device before changing firmware. Use files from one preview build. 
 
 Copy `Cardputer-RNG-Universal-Preview.bin` or the branch's [firmware.bin](bin/cardputer-adv/firmware.bin) to your SD card. Install it from [Launcher](https://github.com/bmorcelli/Launcher) and leave **Boot to Launcher** enabled. The app runs from internal flash once installed. The standalone flash and PlatformIO upload instructions below replace Launcher.
 
-The checked-in app uses **757,072 bytes**, leaving **29,360 bytes free** in a 768 KiB slot. Slot sizes depend on your installed apps. Check the image with `python3 tools/verify_firmware.py --slot-size 0xc0000 bin/cardputer-adv` from the project root. Substitute your slot size in bytes if it differs.
+The checked-in app uses **758,992 bytes**, leaving **27,440 bytes free** in a 768 KiB slot. Slot sizes depend on your installed apps. Check the image with `python3 tools/verify_firmware.py --slot-size 0xc0000 bin/cardputer-adv` from the project root. Substitute your slot size in bytes if it differs.
 
 ### Standalone installation
 
@@ -237,13 +236,14 @@ On a Cardputer ADV, a temporary **v0.4** test build fed switch events through th
 
 - Boot on battery and watch the rain give way to the menu. Boot again over USB and hold **Enter** during the rain. The menu should stay on **Generate Key** without starting a request.
 - Restart from Launcher and try a warm reset. Check that the first fresh **Enter** works after each boot. If you see **Board unclear. Power cycle** or a keyboard error, turn off the device, disconnect USB and accessories, and restart. Record any recurring error and the board revision.
-- Highlight **Roll Dice**, tap **E**, then try **Space** twice. On the original or v1.1, try a quick Space during sunrise. Check the four details rows, then return to the settled skyline. Try **Shift + E** from the menu to skip motion. On the ADV, check the first key after a cold boot and a Launcher restart. The labels should keep updating while the trails are hidden. Tap backtick and check that **Roll Dice** stays selected. Reopen Sources and tap **Enter** to generate a disposable key.
+- Highlight **Roll Dice**, tap **E**, then try **Space** twice. On the original or v1.1, try a quick Space during sunrise. Check the four details rows, then return to the settled skyline. Try **Shift + E** from the menu to skip motion, release both keys, then tap Space. Try a quick Space followed by Enter with disposable data. On the ADV, check the first key after a cold boot and a Launcher restart. The labels should keep updating while the trails are hidden. Tap backtick and check that **Roll Dice** stays selected. Reopen Sources and tap **Enter** to generate a disposable key.
 - Try a single flip, then press **Space** and play a match. Check that a rematch resets the scores before the first flip lands.
 - Highlight d6, press **2**, and check the sum. Reroll with **Enter**. Tap **backtick** for the picker, press **Enter** for one die, then tap **backtick** twice to reach the menu.
 - Generate disposable results at rest and in motion. Expect a plain header on both originals and `+IMU` only when reports contributed on the ADV. Switch formats and verify that the fingerprint stays fixed.
 - Try Enter together with P and then with U on the key screen. Verify the fingerprint stays fixed and no output starts. Release all keys, then press and release Enter alone to replace the result. Check that Back still clears it.
 - On either original, release Space and tap Enter promptly. Check for a fresh generation screen. Repeat with both keys held together and check that no generation starts.
 - Follow the [Grove test](#test-first). With disposable data, compare two numeric slips, check that a third is blocked, then generate a new key for an alphanumeric pair. Stop a job with **N** and verify no further rows start.
+- On ADV, test the first key after a warm restart and check that no action occurs until you press a key. Confirm that G0 returns to the menu without replaying a queued selection.
 - Try stopping an already confirmed disposable transfer with a short N tap. Try again with backtick followed quickly by Shift or Ctrl and check that the menu returns. Bytes already submitted cannot be recalled.
 - To compare all four exported formats, close other serial monitors and run `python tools/check_device.py --port PORT` with pyserial installed. Use fresh disposable results only. The checker prints aggregate counts and saves no key data.
 

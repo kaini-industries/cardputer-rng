@@ -78,4 +78,5 @@ void loop() {
     const auto report = rngScene.pollImu();
     if (CardGFX::scenes().active() == &sourcesScene) sourcesScene.observe(report);
     CardGFX::tick();
+    if (CardGFX::HAL::keyboardFailed()) stopWithError("Keyboard read failed");
 }

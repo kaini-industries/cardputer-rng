@@ -13,13 +13,22 @@ struct I2C_Class {
     bool respond = true;
     unsigned accesses = 0;
     int failedWrite = -1;
+    int failedRead = -1;
+    bool persistentReadFailure = false;
+    unsigned readFailures = 0, writeFailures = 0;
+    void (*afterStatusRead)() = nullptr;
+    bool overflow = false;
     bool failNextCount = false;
     bool ignoreConfigWrite = false;
     unsigned cfgReads = 0, cfgWrites = 0;
 
     bool writeRegister8(uint8_t addr, uint8_t reg, uint8_t value, uint32_t freq) {
         ++accesses;
-        if (!respond || addr != 0x34 || reg == failedWrite) return false;
+        if (!respond || addr != 0x34) return false;
+        if (reg == failedWrite) {
+            ++writeFailures;
+            return false;
+        }
         if (reg == TCA8418_REG_CFG) {
             assert(freq == 400000);
             ++cfgWrites;
@@ -36,8 +45,20 @@ struct I2C_Class {
             ++cfgReads;
         }
         if (!respond || addr != 0x34 || length != 1) return false;
+        if (reg == failedRead) {
+            // A failed bus transaction must not dequeue the next event.
+            ++readFailures;
+            if (!persistentReadFailure) failedRead = -1;
+            return false;
+        }
         if (reg == TCA8418_REG_INT_STAT) {
             *result = fifo.empty() ? 0 : TCA8418_REG_STAT_K_INT;
+            if (overflow) *result |= TCA8418_REG_STAT_OVR_FLOW_INT;
+            if (afterStatusRead) {
+                auto callback = afterStatusRead;
+                afterStatusRead = nullptr;
+                callback();
+            }
         } else if (reg == TCA8418_REG_KEY_LCK_EC) {
             if (failNextCount) {
                 failNextCount = false;

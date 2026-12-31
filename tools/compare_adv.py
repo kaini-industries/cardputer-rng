@@ -19,7 +19,8 @@ else:
 BASELINE = "e5e7c5e34da4738cb9adde4b351c923816ec3a62db83cd430c22c97e497f1771"
 BUILDS = fw.ROOT / "release/adv-benchmark"
 PAIRS = 5
-FRAME_BUDGET_US = 33_000  # CardGFX::FRAME_TIME_MS in the v2 measurement harness.
+FRAME_BUDGET_US = 33_000  # CardGFX::FRAME_TIME_MS in the measurement harness.
+TIMEOUT_US = 30_000_000  # Bench::advance, including startup.
 EXPECTED = {"active_frames": 240, "still_frames": 65, "still_transfers": 0,
             "cancel_draws": 7, "result_draws": 8, "exports": 0}
 TIMINGS = ("startup_us", "sources_us", "cancel_us", "generate_us", "active_us",
@@ -76,14 +77,18 @@ def check_timings(row, number):
             or not row["sky_p95_us"] <= gap <= active):
         raise ValueError(f"line {number}: inconsistent sky gap")
 
-    # Each active frame contains work and at most one sky push. Sorting each
-    # series preserves these inequalities if frames without pushes get zeros.
-    frame = ranked_bounds(frames, active, row["frame_p95_us"], p50=row["frame_p50_us"])
-    work = ranked_bounds(frames, active, row["work_p95_us"], overruns=overruns)
+    # A frame contains at most one transfer completion, so it can span at
+    # most two adjacent gaps. A frame without a transfer fits in one gap.
+    longest = min(active, 2 * gap)
+    frame = ranked_bounds(frames, longest, row["frame_p95_us"], p50=row["frame_p50_us"])
+    work = ranked_bounds(frames, longest, row["work_p95_us"], overruns=overruns)
     sky = [(0, 0)] * (frames - transfers)
     sky.extend(ranked_bounds(transfers, gap, row["sky_p95_us"], p50=row["sky_p50_us"]))
     min_sky = max_sky = min_work = max_work = 0
     min_frame = min_other = min_wait = 0
+    # Frame >= work >= transfer still holds after independently sorting the
+    # samples and padding the transfer series with zeros.
+    work_bounds = []
     for (f_min, f_max), (w_min, w_max), (s_min, s_max) in zip(frame, work, sky, strict=True):
         w_max = min(w_max, f_max)
         s_max = min(s_max, w_max)
@@ -95,6 +100,7 @@ def check_timings(row, number):
         max_sky += s_max
         min_work += w_min
         max_work += w_max
+        work_bounds.append((w_min, w_max))
         min_frame += f_min
         min_other += max(0, w_min - s_max)
         min_wait += max(0, f_min - w_max)
@@ -107,6 +113,17 @@ def check_timings(row, number):
     # The full window also includes the gaps between successive loops.
     if min_frame > active or row["work_total_us"] + min_wait > active:
         raise ValueError(f"line {number}: inconsistent active window")
+    # The work of any k frames is bounded by the k shortest and k longest.
+    # Both subtotals must be feasible, including the zero non-push case.
+    push_work = row.get("push_work_us")
+    if type(push_work) is not int or push_work < row["sky_total_us"]:
+        raise ValueError(f"line {number}: invalid push work")
+    for count, total, bound in ((transfers, push_work, longest),
+                                (frames - transfers, row["work_total_us"] - push_work, gap)):
+        minimum = sum(low for low, _ in work_bounds[:count])
+        maximum = sum(min(high, bound) for _, high in work_bounds[frames - count:])
+        if not minimum <= total <= maximum:
+            raise ValueError(f"line {number}: inconsistent push work")
 
 
 def measurements(lines, candidate, builds=BUILDS):
@@ -137,6 +154,11 @@ def measurements(lines, candidate, builds=BUILDS):
             value = row.get(metric)
             if type(value) is not int or value <= 0:
                 raise ValueError(f"line {number}: invalid {metric}")
+        # These intervals do not overlap. Warm-up, still and exit frames
+        # also consume time, so even this partial sum must fit the timeout.
+        if sum(row[k] for k in ("startup_us", "sources_us", "active_us",
+                                "cancel_us", "generate_us")) > TIMEOUT_US:
+            raise ValueError(f"line {number}: timings exceed the harness timeout")
         check_timings(row, number)
         if (row["min_heap_bytes"] > row["free_heap_bytes"] or row["largest_block_bytes"] > row["free_heap_bytes"]):
             raise ValueError(f"line {number}: inconsistent measurements")
@@ -159,29 +181,48 @@ def tolerance(metric, old, baseline):
     return max(floor, min(3 * mad, center * 0.02))
 
 
+def work_at_count(row, count, *, include_transfer):
+    """Price the baseline's mix of redraw and quiet frames at this run's means."""
+    pushed = row["sky_transfers"]
+    quiet = row["active_frames"] - pushed
+    quiet_work = row["work_total_us"] - row["push_work_us"]
+    push_work = row["push_work_us"] - (0 if include_transfer else row["sky_total_us"])
+    if count == pushed or not quiet:
+        return push_work + quiet_work
+    # A redraw replaces a quiet frame in a fixed-size observation window.
+    # Form the difference of means before dividing to preserve exact ties.
+    change = (count - pushed) * (push_work * quiet - quiet_work * pushed)
+    return push_work + quiet_work + change / (pushed * quiet)
+
+
 def compare(baseline, candidate):
     """Report median differences and paired changes, with explicit animation limits."""
     review = []
     print(f"{'Median metric':22} {'v0.8':>12} {'candidate':>12} {'paired delta':>14} {'tolerance':>12}")
-    # Compare combined work in every pair. Price the candidate's pushes at
-    # its own mean cost, using that pair's baseline count. Matched pairs
-    # retain their exact totals even when another pair crosses a boundary.
+    # Compare combined work in every pair. Keep raw totals visible when
+    # an extra redraw changes both the rendering and transfer workloads.
     count_delta = [b["sky_transfers"] - a["sky_transfers"]
                    for a, b in zip(baseline, candidate, strict=True)]
     reported = {"sky_transfers", "sky_total_us"}
     timings = TIMINGS
     if any(count_delta):
-        reported.add("work_total_us")
-        timings = (*TIMINGS, "work_adjusted_us")
+        reported.update(("work_total_us", "push_work_us", "work_nontransfer_raw"))
+        timings = (*TIMINGS, "push_work_us", "work_nontransfer_raw", "work_adjusted_us")
+        # A run with no quiet frames offers no measured price for one.
+        if any(delta and row["sky_transfers"] == row["active_frames"]
+               for delta, row in zip(count_delta, candidate, strict=True)):
+            review.append("missing quiet frames")
     for metric in (*timings, "work_nontransfer_us", "overruns", "sky_transfers", "sky_total_us",
                    "sky_mean_us", "sky_hz", *MEMORY):
-        if metric == "work_adjusted_us":
-            old = [row["work_total_us"] for row in baseline]
-            new = [row["work_total_us"] - change * row["sky_mean_us"]
-                   for row, change in zip(candidate, count_delta, strict=True)]
+        if metric in ("work_adjusted_us", "work_nontransfer_us"):
+            combined = metric == "work_adjusted_us"
+            old = [row["work_total_us" if combined else "work_nontransfer_us"] for row in baseline]
+            new = [work_at_count(b, a["sky_transfers"], include_transfer=combined)
+                   for a, b in zip(baseline, candidate, strict=True)]
         else:
-            old = [row[metric] for row in baseline]
-            new = [row[metric] for row in candidate]
+            key = "work_nontransfer_us" if metric == "work_nontransfer_raw" else metric
+            old = [row[key] for row in baseline]
+            new = [row[key] for row in candidate]
         delta = [b - a for a, b in zip(old, new, strict=True)]
         summary = f"{metric:22} {median(old):12.2f} {median(new):12.2f} {median(delta):+14.2f}"
         if metric in reported:
@@ -200,10 +241,9 @@ def compare(baseline, candidate):
             continue
         if metric in MEMORY:
             change, delta = -change, [-d for d in delta]
-        # The phase replay shows one microsecond of work and two of active
-        # time per extra transfer from timestamp reads. Only discount this
-        # rounding in the all-five test, never in either median comparison.
-        ticks = {"active_us": 2, "work_nontransfer_us": 1, "work_adjusted_us": 1}.get(metric, 0)
+        # Extra timestamp reads can add two ticks to the active window.
+        # The measured redraw cost already includes all pre-delay work.
+        ticks = 2 if metric == "active_us" else 0
         persistent = all(d > (ticks * n if 0 < n <= 2 else 0)
                          for d, n in zip(delta, count_delta, strict=True))
         if (change > limit or median(delta) > limit or persistent

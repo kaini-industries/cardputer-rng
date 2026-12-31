@@ -18,8 +18,15 @@ namespace CardGFX {
 namespace HAL {
 
     namespace detail {
+        struct AdvState {
+            bool installed = false;
+            bool consumed = false;
+            bool failed = false;
+        };
+        inline AdvState adv;
         inline const char* startupError = "Display init failed";
     }
+    inline bool keyboardFailed() { return detail::adv.failed; }
     inline const char* initError() { return detail::startupError; }
 
     /**

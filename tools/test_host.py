@@ -49,6 +49,21 @@ def test_keyboard(flags, sources, tmp):
         subprocess.run([board, model], check=True)
         if model != "original":
             subprocess.run([board, model, "fail"], check=True)
+    faults = Path(tmp) / "adv_faults"
+    subprocess.run([*compile_flags, HOST / "adv_faults.cpp", GFX / "cardgfx_hal.cpp",
+                    *objects, "-o", faults], check=True)
+    subprocess.run([faults, "warm", "keys", "clean"], check=True)
+    for mode in ("clean", "retry", "stuck"):
+        for model in ("cold", "warm"):
+            for check in ("status", "g0"):
+                subprocess.run([faults, model, check, mode], check=True)
+        for check in ("flush", "count"):
+            subprocess.run([faults, "warm", check, mode], check=True)
+        for output in ("usb", "printer"):
+            stops = ("event", "status", "write", "overflow") if mode == "stuck" else ("n", "back", "g0")
+            for stop in stops:
+                subprocess.run([faults, "cold", output, mode, stop], check=True)
+    print("ADV key map, IRQ race, startup, queue and output checks passed under bus faults.", flush=True)
 
 
 def main():

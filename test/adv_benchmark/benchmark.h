@@ -13,9 +13,9 @@ constexpr unsigned ACTIVE = 240, STILL = 65;
 uint32_t frames[ACTIVE], work[ACTIVE], sky[ACTIVE];
 unsigned draws, cancelled, exports, activeCount, stillCount, stillTransfers, skyCount, warmup;
 uint32_t started, pressed, visible, startupUs, sourcesUs, cancelUs, generateUs, activeUs, skyTotal;
-uint32_t frameStart, activeStart, previousSky, maxGap, workTotal;
+uint32_t frameStart, activeStart, previousSky, maxGap, workTotal, pushWork;
 unsigned overruns;
-bool touched, unexpectedTransfer;
+bool touched, unexpectedTransfer, pushed;
 const char* failure;
 
 bool blockOutput() {
@@ -55,6 +55,8 @@ void workComplete() {
     const auto elapsed = micros() - frameStart;
     work[activeCount] = elapsed;
     workTotal += elapsed;
+    // Include the entire frame's pre-delay work, including rendering.
+    if (pushed) pushWork += elapsed;
     if (elapsed > CardGFX::FRAME_TIME_MS * 1000) ++overruns;
 }
 
@@ -62,10 +64,11 @@ void transfer(int x, int y, int w, int h, uint32_t begin, uint32_t end) {
     visible = end;
     if (step == Step::Still) ++stillTransfers;
     if (step != Step::Active) return;
-    if (x != 0 || y != 20 || w != 240 || h != 56 || skyCount >= ACTIVE) {
+    if (pushed || x != 0 || y != 20 || w != 240 || h != 56 || skyCount >= ACTIVE) {
         unexpectedTransfer = true;
         return;
     }
+    pushed = true;
     sky[skyCount++] = end - begin;
     skyTotal += end - begin;
     maxGap = std::max(maxGap, end - previousSky);
@@ -108,6 +111,7 @@ void report() {
                   activeCount, activeUs, percentile(frames, activeCount, 50), percentile(frames, activeCount, 95));
     Serial.printf("\"work_total_us\":%u,\"work_p95_us\":%u,\"overruns\":%u,\"sky_max_gap_us\":%u,",
                   workTotal, percentile(work, activeCount, 95), overruns, maxGap);
+    Serial.printf("\"push_work_us\":%u,", pushWork);
     Serial.printf("\"sky_transfers\":%u,\"sky_total_us\":%u,\"sky_p50_us\":%u,\"sky_p95_us\":%u,",
                   skyCount, skyTotal, percentile(sky, skyCount, 50), percentile(sky, skyCount, 95));
     Serial.printf("\"still_frames\":%u,\"still_transfers\":%u,\"free_heap_bytes\":%u,"
@@ -209,6 +213,7 @@ void loop() {
         return;
     }
     Bench::visible = 0;
+    Bench::pushed = false;
     Bench::frameStart = micros();
     if (Bench::step == Bench::Step::Active && !Bench::activeCount)
         Bench::activeStart = Bench::previousSky = Bench::frameStart;

@@ -29,14 +29,21 @@ struct Switch { unsigned line, pin; };
 constexpr Switch keyEnter{1, 7}, keyBack{7, 13}, keyStop{4, 5};
 constexpr Switch usb{2, 4}, print{6, 6}, yes{6, 4};
 constexpr Switch space{0, 7}, shift{1, 13}, ctrl{4, 13}, fn{5, 13};
-constexpr Switch sources{2, 15};
+constexpr Switch sources{2, 15}, g0{8, 0}; // G0 is sampled separately from the matrix.
 struct Pulse { Switch key; unsigned offset, duration; };
 Pulse first, second, third;
 uint32_t start;
 size_t bytesAtTap;
 
-void press(Switch key) { matrixKeys[key.line] |= 1u << key.pin; }
-void release(Switch key) { matrixKeys[key.line] &= ~(1u << key.pin); }
+void press(Switch key) {
+    if (key.line == g0.line) M5Cardputer.BtnA.pressed = true;
+    else matrixKeys[key.line] |= 1u << key.pin;
+}
+void release(Switch key) {
+    if (key.line == g0.line) M5Cardputer.BtnA.pressed = false;
+    else matrixKeys[key.line] &= ~(1u << key.pin);
+}
+void phase(unsigned offset) { delay((4 + offset - TimerFixture::ticks) % 4); }
 void tap(Switch key) {
     press(key);
     loop();
@@ -147,6 +154,20 @@ void sourceControls() {
     // An overlapping modifier must not turn into a delayed toggle.
     replay({space, 5, 20}, {ctrl, 8, 13});
     assert(HAL::panel == skyline);
+    for (unsigned offset = 0; offset < 4; ++offset) {
+        for (unsigned gap : {1U, 3U, 8U, 12U, 16U, 20U, 30U}) {
+            phase(offset);
+            replay({space, 5, 60}, {space, 65 + gap, 6});
+            assert(HAL::panel == details);
+            tap(space);
+            assert(HAL::panel == skyline);
+        }
+        for (unsigned latency : {0U, 66U}) {
+            phase(offset);
+            replay({space, 5, 20}, {space, latency ? 98U : 37U, 60}, latency);
+            assert(HAL::panel == skyline);
+        }
+    }
     tap(keyBack);
     for (unsigned gap : {8U, 12U, 16U, 20U, 24U, 28U, 32U, 40U}) {
         replay({sources, 5, 35}, {space, 40 + gap, 60});
@@ -166,7 +187,37 @@ void sourceControls() {
     settle();
     assert(HAL::panel == skyline);
     tap(keyBack);
+    for (unsigned offset = 0; offset < 4; ++offset) {
+        for (unsigned end : {40U, 73U}) {
+            phase(offset);
+            replay({shift, 1, end - 1}, {sources, 5, end - 5}, 0, {space, end + 8, 60});
+            assert(HAL::panel == details);
+            tap(keyBack);
+        }
+        phase(offset);
+        replay({shift, 1, 39}, {sources, 5, 35}, 0, {space, 36, 60});
+        settle();
+        assert(HAL::panel == skyline);
+        tap(keyBack);
+    }
     assert(fillCount == fills && hardwareReads == reads && Serial.sent.empty() && Serial1.sent.empty());
+
+    for (unsigned offset = 0; offset < 4; ++offset) {
+        for (unsigned latency : {0U, 66U}) {
+            tap(sources);
+            settle();
+            const auto before = fillCount;
+            phase(offset);
+            replay({space, 5, 20}, {keyEnter, latency ? 70U : 37U, 60}, latency);
+            assert(scenes().active() == &rngScene && fillCount == before + 8);
+            tap(keyBack);
+        }
+        const auto before = fillCount;
+        phase(offset);
+        replay({shift, 1, 39}, {sources, 5, 35}, 0, {keyEnter, 48, 60});
+        assert(scenes().active() == &rngScene && fillCount == before + 8);
+        tap(keyBack);
+    }
 
     // Capture must end with the scene. The same short tap on a result
     // cannot change the displayed key format.
@@ -175,6 +226,24 @@ void sourceControls() {
     replay({space, 5, 20}, {});
     assert(HAL::panel == keyView);
     tap(keyBack);
+}
+
+void backThenSelection(unsigned offset, Switch key, unsigned hold, Pulse extra = {}) {
+    result();
+    const auto before = fillCount;
+    phase(offset);
+    // Back ends at +57. The key pressed at +65 is present at the +66
+    // poll but only two or three Back release samples have arrived.
+    replay({keyBack, 5, 52}, {key, 65, hold}, 0, extra);
+    if (extra.duration || hold < 33) {
+        assert(scenes().active() == &menuScene && fillCount == before);
+    } else {
+        if (key.line == keyEnter.line)
+            assert(scenes().active() == &rngScene && fillCount == before + 8);
+        else assert(scenes().active() == &sourcesScene && fillCount == before);
+        tap(keyBack);
+    }
+    assert(Serial.sent.empty() && Serial1.sent.empty());
 }
 
 void backDropout(unsigned phase, unsigned gap) {
@@ -288,8 +357,17 @@ int main() {
     for (unsigned gap : {8U, 12U, 20U}) replaceAfterSpace(51 + gap, true, true);
     replaceAfterSpace(45, false, true);
     sourceControls();
-    for (unsigned phase = 0; phase < 4; ++phase)
-        for (unsigned gap = 0; gap <= 8; ++gap) backDropout(phase, gap);
+    for (unsigned offset = 0; offset < 4; ++offset) {
+        for (unsigned gap = 0; gap <= 12; ++gap) backDropout(offset, gap);
+        for (auto key : {keyEnter, sources}) {
+            backThenSelection(offset, key, 65);
+            backThenSelection(offset, key, 6);
+            backThenSelection(offset, key, 65, {keyBack, 68, 6});
+            backThenSelection(offset, key, 65, {ctrl, 70, 12});
+        }
+        backFromDice({g0, 5 + offset, 90}, {keyBack, 68 + offset, 75}, false);
+        backFromDice({keyBack, 5 + offset, 90}, {g0, 68 + offset, 75}, false);
+    }
     backFromDice({keyBack, 5, 60}, {keyBack, 68, 4}, false);
     for (unsigned gap : {3U, 8U, 12U, 16U, 20U, 30U})
         for (unsigned phase = 0; phase < 4; ++phase)

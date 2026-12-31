@@ -1,4 +1,5 @@
 #include "cardgfx_hal.h"
+#include "cardgfx_adv_keyboard.h"
 #include <M5Cardputer.h>
 #include <driver/gpio.h>
 #include <hal/gpio_ll.h>
@@ -88,11 +89,12 @@ bool init(uint8_t rotation, uint8_t brightness) {
         return false;
     }
     // InputManager installs the matrix reader separately on K132/K132-V11.
-    M5Cardputer.begin(cfg, adv);
+    M5Cardputer.begin(cfg, false);
     // attachInterruptArg returns void, and the TCA can be enabled even if
     // the ESP32 ISR service failed. On the S3 a successful handler install
     // enables the CPU route in addition to selecting CHANGE (both edges).
-    if (adv && (GPIO.pin[ADV_KEYBOARD_IRQ].int_type != GPIO_INTR_ANYEDGE ||
+    if (adv && (!AdvKeyboardReader::install() ||
+                GPIO.pin[ADV_KEYBOARD_IRQ].int_type != GPIO_INTR_ANYEDGE ||
                 GPIO.pin[ADV_KEYBOARD_IRQ].int_ena != GPIO_LL_INTR_ENA)) {
         detail::startupError = "Keyboard init failed";
         return false;

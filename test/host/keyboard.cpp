@@ -12,7 +12,7 @@ void testStartup() {
         assert(M5Cardputer.Display.message == "Keyboard init failed");
     };
 
-    std::puts("Simulating a missing keyboard (one driver error expected)");
+    std::puts("Simulating a missing keyboard");
     bus.respond = false;
     expectFailure();
     assert(!keyboardInterrupt);

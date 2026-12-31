@@ -147,7 +147,9 @@ public:
     /** Include modifiers and G0 when checking for a clean press or release. */
     bool allKeysUp() const { return m_heldCount == 0; }
     bool isOnlyKeyDown(uint8_t key) const;
-    bool isOnlyKeyPressed(uint8_t key) const { return m_wasAllUp && isOnlyKeyDown(key); }
+    bool isOnlyKeyPressed(uint8_t key) const {
+        return (key == Key::SPACE && m_spaceTap) || (m_wasAllUp && isOnlyKeyDown(key));
+    }
 
     /** Was a key just pressed this frame? */
     bool isKeyPressed(uint8_t key) const;
@@ -203,6 +205,7 @@ private:
     uint8_t m_keyByHid[0x39] = {};
     uint8_t m_heldCount = 0;
     bool m_wasAllUp = true;
+    bool m_spaceTap = false; // Qualified toggle, including a tap completed between polls.
     uint8_t m_backKey = Key::NONE;
     bool m_backFnHeld = false;
     uint8_t m_pendingAtG0 = 0;

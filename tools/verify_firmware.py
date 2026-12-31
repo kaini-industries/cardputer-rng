@@ -31,7 +31,7 @@ LAYOUT = (
 TABLE_OFFSET = 0x8000
 OTA_SHA256 = "f94c5d786a7a8fab06ac5d10e33bf37711a6697636dc037559ea19cc410a17f0"
 SOURCE_TAG = b"cardputer-source-sha256:"
-BENCHMARK_SCHEMA = "ADV-BENCH-v2"
+BENCHMARK_SCHEMA = "ADV-BENCH-v3"
 SOURCE_SUFFIXES = {
     ".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inc", ".inl",
     ".ipp", ".tpp", ".ino", ".s", ".asm", ".ld",

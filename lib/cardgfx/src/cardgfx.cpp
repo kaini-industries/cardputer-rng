@@ -57,6 +57,8 @@ uint32_t tick() {
 
     // 1. Poll input
     s_inputManager.poll();
+    // Never tick a sender or dispatch an incomplete input snapshot on failure.
+    if (HAL::keyboardFailed()) return 0;
 
     // 2. Route input before ticking and repainting the active scene.
     s_sceneManager.processFrame(dt, s_inputManager, s_framebuffer, s_activeTheme);

@@ -1,14 +1,20 @@
 #pragma once
 
-// Run the app with M5Cardputer's real keyboard readers on simulated hardware.
+// Run the app with the shipping keyboard readers on simulated hardware.
 #include "main.cpp"
+#include <cardgfx_adv_keyboard.h>
 #include <esp_random.h>
 #include <cassert>
 #include <initializer_list>
 
 namespace CardGFX::HAL {
 bool init(uint8_t, uint8_t) {
-    M5Cardputer.begin();
+    M5Cardputer.begin(false);
+    if (M5.getBoard() == m5::board_t::board_M5CardputerADV && !AdvKeyboardReader::install()) {
+        detail::startupError = "Keyboard init failed";
+        return false;
+    }
+    detail::startupError = nullptr;
     return true;
 }
 void clear(uint16_t) {}

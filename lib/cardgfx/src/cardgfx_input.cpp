@@ -1,4 +1,5 @@
 #include "cardgfx_input.h"
+#include "cardgfx_hal.h"
 #include <M5Cardputer.h>
 #if __has_include(<utility/Adafruit_TCA8418/Adafruit_TCA8418_registers.h>)
 #include <utility/Adafruit_TCA8418/Adafruit_TCA8418_registers.h>
@@ -33,6 +34,7 @@ class MatrixReader final : public KeyboardReader {
     MatrixScanner scanner;
     esp_timer_handle_t timer = nullptr;
     static constexpr Point2D_t BACK{0, 0}, STOP{8, 3}, SPACE{13, 3}, ENTER{13, 2};
+    static constexpr Point2D_t SHIFT_POS{1, 2}, E_POS{3, 1};
     static constexpr uint8_t BACK_BIT = 1, STOP_BIT = 2, SPACE_BIT = 4;
     uint8_t down = 0, pending = 0;
     uint8_t single = 0;
@@ -40,9 +42,17 @@ class MatrixReader final : public KeyboardReader {
     // Only periodic samples count towards a stable release. A frame poll
     // can occur immediately after the timer, even in the same millisecond.
     static constexpr uint8_t RELEASE_SAMPLES = 2, BACK_RELEASE_SAMPLES = 4;
-    static constexpr uint8_t BACK_FRESH_SAMPLES = 9, BACK_REPEAT_SAMPLES = 3;
-    uint8_t backUp = BACK_FRESH_SAMPLES, repeatNeeded = 0, allUp = 0;
-    bool sawRelease = false;
+    static constexpr uint8_t FRESH_SAMPLES = 9, REPEAT_SAMPLES = 3;
+    uint8_t backUp = FRESH_SAMPLES, repeatNeeded = 0, allUp = 0;
+    uint8_t spaceUp = FRESH_SAMPLES, spaceRepeat = 0;
+    uint8_t waiting = 0;
+    bool sawRelease = false, openingShortcut = false;
+
+    static bool shiftE(const std::vector<Point2D_t>& keys) {
+        return keys.size() == 2 &&
+               ((keys[0] == SHIFT_POS && keys[1] == E_POS) ||
+                (keys[0] == E_POS && keys[1] == SHIFT_POS));
+    }
 
     static uint8_t keyId(Point2D_t key) { return 1 + key.x + 14 * key.y; }
 
@@ -52,12 +62,12 @@ class MatrixReader final : public KeyboardReader {
     // another level. A 6 ms release rebound cannot supply three timer ticks.
     bool sampleBack(bool pressed, bool periodic) {
         if (!pressed) {
-            if (periodic && backUp < BACK_FRESH_SAMPLES) ++backUp;
-            if (repeatNeeded) repeatNeeded = BACK_REPEAT_SAMPLES;
+            if (periodic && backUp < FRESH_SAMPLES) ++backUp;
+            if (repeatNeeded) repeatNeeded = REPEAT_SAMPLES;
             return backUp < BACK_RELEASE_SAMPLES;
         }
         if (!(down & BACK_BIT)) {
-            repeatNeeded = backUp < BACK_FRESH_SAMPLES ? BACK_REPEAT_SAMPLES : 0;
+            repeatNeeded = backUp < FRESH_SAMPLES ? REPEAT_SAMPLES : 0;
             if (!repeatNeeded) pending |= BACK_BIT;
         }
         backUp = 0;
@@ -68,16 +78,18 @@ class MatrixReader final : public KeyboardReader {
     void sample(bool periodic) {
         scanner.update();
         const auto& keys = scanner.keyList();
+        if (waiting && (keys.size() != 1 || keyId(keys[0]) != waiting)) waiting = 0;
         // A clean gap after the previous frame's single key can precede
         // a fresh press. Never forgive an observed chord.
         if (keys.empty() && periodic && allUp < RELEASE_SAMPLES) ++allUp;
-        if (allUp == RELEASE_SAMPLES && _key_list.size() == 1 && !sawRelease) {
+        if (allUp == RELEASE_SAMPLES && (_key_list.size() == 1 || openingShortcut) && !sawRelease) {
             sawRelease = true;
             single = 0;
         }
         // Reject a hidden chord even if both keys went up before the next
         // frame. Ignore a continuing chord that the last frame already saw.
-        if (keys.size() > 1 && _key_list.size() < 2) overlap = true;
+        if (keys.size() > 1 && (_key_list.size() < 2 ||
+            (openingShortcut && (sawRelease || !shiftE(keys))))) overlap = true;
         if (keys.size() == 1) {
             const uint8_t id = keyId(keys[0]);
             // Space can fit entirely inside a slow redraw. Allow only
@@ -97,8 +109,21 @@ class MatrixReader final : public KeyboardReader {
         if (sampleBack(now & BACK_BIT, periodic)) now |= BACK_BIT;
         const uint8_t pressed = now & ~down;
         pending |= pressed & STOP_BIT;
-        // For a tap hidden after E, the gap has to precede Space.
-        if (_key_list.empty() || sawRelease) pending |= pressed & SPACE_BIT;
+        // A UI poll inside a bounce is not a release. After a short but
+        // clean gap, three down samples distinguish a second tap from a
+        // brief reclosure. Keep both counters across frame boundaries.
+        if (now & SPACE_BIT) {
+            if (spaceUp >= RELEASE_SAMPLES && (_key_list.empty() || sawRelease)) {
+                if (spaceUp == FRESH_SAMPLES) pending |= SPACE_BIT;
+                else spaceRepeat = REPEAT_SAMPLES;
+            }
+            spaceUp = 0;
+            if (overlap || keys.size() != 1) spaceRepeat = 0;
+            if (periodic && spaceRepeat && --spaceRepeat == 0) pending |= SPACE_BIT;
+        } else {
+            spaceRepeat = 0;
+            if (periodic && spaceUp < FRESH_SAMPLES) ++spaceUp;
+        }
         down = now;
     }
 
@@ -118,7 +143,16 @@ public:
     // Snapshots consumed by the frame thread only.
     bool ambiguous = false, separated = false;
     bool back = false, backPressed = false;
-    bool captureSpace = false;
+    bool captureSpace = false, spacePressed = false, previousG0 = false;
+    bool delaySelection = false, selectionReady = false;
+
+    void setSpaceCapture(bool enabled) {
+        acquire();
+        captureSpace = enabled;
+        // Only the opening Shift+E is a valid two-key predecessor here.
+        openingShortcut = enabled && shiftE(_key_list);
+        scanning.clear(std::memory_order_release);
+    }
 
     void begin() override {
         _key_list.reserve(56);
@@ -141,16 +175,28 @@ public:
     void update() override {
         acquire();
         sample(false);
-        _key_list = scanner.keyList();
+        // Enter/E can start after a clean gap but before Back has settled.
+        // Qualify it for just one more frame. A release, Back recontact
+        // or any chord invalidates it immediately in sample().
+        selectionReady = waiting && backUp >= BACK_RELEASE_SAMPLES && !overlap && !pending;
+        waiting = 0;
+        const auto& keys = scanner.keyList();
+        if (sawRelease && backUp >= RELEASE_SAMPLES && backUp < BACK_RELEASE_SAMPLES &&
+            !overlap && !pending && _key_list.size() == 1 && _key_list[0] == BACK &&
+            keys.size() == 1 && (keys[0] == ENTER || keys[0] == E_POS))
+            waiting = keyId(keys[0]);
+        delaySelection = waiting != 0;
+        _key_list = keys;
         // Back is an action. Replaying the coordinate would let a later
         // Shift or Ctrl change a released Back into a tilde.
         backPressed = pending & BACK_BIT;
         back = (pending | down) & BACK_BIT;
         if (pending & ~down & STOP_BIT) _key_list.push_back(STOP);
-        // Only a view that explicitly requested Space can replay a missed
-        // tap. Never add Space alongside another key, chord or cancellation.
-        if (captureSpace && pending == SPACE_BIT && !back && !overlap && _key_list.empty())
-            _key_list.push_back(SPACE);
+        // Do not put a completed tap into the physical snapshot. Doing so
+        // makes the next clean tap or Enter look like an overlap.
+        spacePressed = captureSpace && pending == SPACE_BIT && !back && !overlap &&
+                       (_key_list.empty() || (_key_list.size() == 1 && _key_list[0] == SPACE));
+        openingShortcut = openingShortcut && shiftE(_key_list);
         pending = 0;
         ambiguous = overlap;
         separated = sawRelease;
@@ -217,7 +263,7 @@ void InputManager::shutdown() {
 
 void InputManager::setSpaceCapture(bool enabled) {
 #ifdef CARDGFX_MATRIX_TIMER
-    if (matrix) matrix->captureSpace = enabled;
+    if (matrix) matrix->setSpaceCapture(enabled);
 #else
     (void)enabled;
 #endif
@@ -237,7 +283,7 @@ void InputManager::poll() {
     memcpy(m_keyPrevious, m_keyCurrent, sizeof(m_keyCurrent));
     memset(m_keyCurrent, 0, sizeof(m_keyCurrent));
 #ifdef CARDGFX_MATRIX_TIMER
-    if (matrix) {
+    if (matrix || HAL::detail::adv.installed) {
         M5.update();
         M5Cardputer.Keyboard.updateKeyList();
         M5Cardputer.Keyboard.updateKeysState();
@@ -257,7 +303,9 @@ void InputManager::poll() {
         uint8_t count;
         m_pendingAtG0 = readKeyboardRegister(TCA8418_REG_KEY_LCK_EC, count)
                             ? count & 0x0f : UINT8_MAX;
-    } else if (m_pendingAtG0) {
+    } else if (m_pendingAtG0 && (!HAL::detail::adv.installed || HAL::detail::adv.consumed)) {
+        // Count dequeues, not frames. An empty poll cannot discharge the
+        // guard protecting the menu from a pre-G0 Enter.
         --m_pendingAtG0;
     }
 #endif
@@ -277,10 +325,8 @@ void InputManager::poll() {
 #ifdef CARDGFX_MATRIX_TIMER
     const bool matrixBack = matrix && m_backKey == '`';
     if (matrix) {
-        // A view may also accept Space after releasing its opening key.
         // Output prompts still require distinct press/release frames.
-        if ((state.enter || (matrix->captureSpace && state.space)) && matrix->separated &&
-            !getKeyState(m_keyPrevious, Key::ESCAPE))
+        if (state.enter && matrix->separated && !getKeyState(m_keyPrevious, Key::ESCAPE))
             m_wasAllUp = true;
         if (matrixBack && matrix->back) setKeyState(Key::ESCAPE, true);
         // A released Back can be pending alongside a new physical key.
@@ -343,7 +389,21 @@ void InputManager::poll() {
 #ifdef CARDGFX_MATRIX_TIMER
     // Use the debounced action, not the edge of the logical hold. Two
     // deliberate presses need not have an intervening all-up UI frame.
-    if (matrixBack && !g0) backPressed = matrix->backPressed;
+    if (matrixBack) {
+        // A backtick arriving before we observe G0 up continues that hold.
+        if (!g0) backPressed = matrix->backPressed && !matrix->previousG0;
+        if (matrix->selectionReady && !matrix->previousG0 && !isBackActive() && m_heldCount == 1) {
+            const uint8_t key = state.enter ? Key::ENTER : (isKeyDown('E') ? 'E' : 'e');
+            if (isKeyDown(key))
+                pushEvent({EventType::KeyDown, key, state.enter ? char(0) : char(key), modifiers});
+        }
+        matrix->previousG0 = g0;
+    }
+    if (matrix && matrix->captureSpace) {
+        m_spaceTap = matrix->spacePressed && !isBackActive() && !getKeyState(m_keyPrevious, Key::ESCAPE);
+        if (m_spaceTap)
+            pushEvent({EventType::KeyDown, Key::SPACE, ' ', modifiers});
+    } else m_spaceTap = false;
 #endif
     if (backPressed) {
         pushEvent({EventType::KeyDown, Key::ESCAPE, 0, modifiers});
@@ -356,6 +416,11 @@ void InputManager::poll() {
             pushEvent({EventType::KeyUp, key, ch, modifiers});
             if (key == m_repeatKey) cancelRepeat();
         } else if (key != Key::ESCAPE && isKeyPressed(key)) {
+#ifdef CARDGFX_MATRIX_TIMER
+            if (matrixBack && matrix->delaySelection) continue;
+            // The Sources toggle uses the qualified edge, held or completed.
+            if (key == Key::SPACE && matrix && matrix->captureSpace) continue;
+#endif
             pushEvent({EventType::KeyDown, key, ch, modifiers});
             const uint8_t nav = navigationKey(key);
             if (nav == Key::LEFT || nav == Key::RIGHT || nav == Key::UP || nav == Key::DOWN) {

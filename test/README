@@ -10,24 +10,29 @@ Run the following from the project root with Python 3.11 and Clang with C++20.
     python3 tools/package_preview.py --skip-build
     python3 tools/package_preview.py --verify release/universal-preview
 
-The nine C++ host suites use AddressSanitizer and UndefinedBehaviorSanitizer.
+The ten C++ host suites use AddressSanitizer and UndefinedBehaviorSanitizer.
 They compile the project's sources with synthetic peripherals in host/stubs
 and host/keyboard_stubs. The runner also checks both header include orders.
 Set CXX to choose a different compatible compiler. No board is required.
 
-  board.cpp      Runs the shipping HAL with both pinned keyboard readers.
+  board.cpp      Runs the shipping HAL with both shipping keyboard readers.
                  Checks unknown boards, partial, fixed and tied signals,
                  missing ADV keyboards, pin restoration and one-time startup.
                  Covers the first Enter on ADV cold and warm boots, retained
                  configuration, failed and ignored writes, and reader failure
                  before interrupt setup. Simulates silent failures in the ISR
                  service and GPIO handler registration.
+  adv_faults.cpp Runs the shipping ADV reader and HAL with simulated controller
+                 traffic. Checks all 56 switch positions, startup queue draining,
+                 G0 ordering, IRQ delivery during status reads, idle bus traffic,
+                 retries and persistent failures during USB and Grove output.
   matrix_timing.cpp
                  Checks brief N and Back presses at every millisecond offset
                  in 33 ms frames and during 66 ms redraws on the matrix.
                  Exercises USB and Grove, held stops, Back followed by Shift,
                  Ctrl or Fn, contact breaks, rebound, distinct taps, short
-                 Sources toggles, hidden Space then Enter, overlapping keys,
+                 Sources toggles, Shift + E, delayed Enter after Back, mixed
+                 G0 and backtick, hidden Space then Enter, overlapping keys,
                  confirmation guards, timer errors and late callbacks.
   key_session.cpp
                  Checks the eight hardware fills, independent accelerometer and
@@ -64,9 +69,8 @@ Set CXX to choose a different compatible compiler. No board is required.
                  clock wrap, interruption, zero settled redraws on originals,
                  unsupported board rejection and radio loss in ten scenes or
                  transfer states per family. Checks that writes stop on loss.
-  keyboard.cpp   Runs both pinned keyboard readers with a simulated GPIO
+  keyboard.cpp   Runs both shipping keyboard readers with a simulated GPIO
                  matrix on original/v1.1 and a TCA8418 FIFO on the ADV.
-                 One driver error is expected during the missing-device test.
                  Checks held Enter to skip startup, modifiers, one-key Back,
                  both orders of Fn and backtick,
                  two taps with Fn held, overlapping Back and Enter presses,
@@ -91,7 +95,7 @@ test_compare_adv.py exercises tools/compare_adv.py with synthetic runs.
 It checks cadence changes, long redraw gaps, overruns, repeated measurement
 IDs, mismatched instrumentation, paired slowdowns, baseline outliers, redraws
 at window boundaries, combined work at matched transfer counts, clock rounding
-and impossible percentile, total and overrun combinations. For the physical v0.8 comparison required before stable, see adv_benchmark/README.md.
+and impossible percentile, total, gap, timeout and overrun combinations. For the physical v0.8 comparison required before stable, see adv_benchmark/README.md.
 
 test_compare.py checks that the extended verifier rejects an empty fixture
 stream even when Python runs with optimization enabled.

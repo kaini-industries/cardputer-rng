@@ -1,5 +1,6 @@
-// Integrated simulated gameplay with the pinned keyboard reader. See check_host.py.
+// Integrated simulated gameplay with the shipping ADV reader. See check_host.py.
 #include "main.cpp"
+#include <cardgfx_adv_keyboard.h>
 #include <esp_random.h>
 #include <array>
 #include <cassert>
@@ -10,7 +11,7 @@ using Screen = std::array<uint16_t, SCREEN_W * SCREEN_H>;
 static Screen panel, initialMenu[3], dieList[7], coinBlank;
 static int frames, irqEvents, fullComparisons, coinCount, dieCount, keyCount, cancels, calls, g0s, clears;
 namespace CardGFX::HAL {
-bool init(uint8_t, uint8_t) { M5Cardputer.begin(); return true; }
+bool init(uint8_t, uint8_t) { M5Cardputer.begin(false); return AdvKeyboardReader::install(); }
 void clear(uint16_t c) { ++clears; panel.fill(c); }
 void pushRegion(int16_t x, int16_t y, uint16_t w, uint16_t h, const uint16_t* src) {
     ++calls;
