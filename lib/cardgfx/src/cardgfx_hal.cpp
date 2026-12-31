@@ -14,7 +14,7 @@ bool init(uint8_t rotation, uint8_t brightness) {
     auto cfg = M5.config();
     cfg.serial_baudrate = 115200;
     cfg.internal_imu = true;
-    // Reserve the ADV Grove pins for the printer. Do not probe external I2C.
+    // Reserve the Grove pins for the printer on every model.
     cfg.external_imu = false;
     cfg.external_rtc = false;
     cfg.external_display_value = 0;

@@ -169,4 +169,40 @@ inline void drawSky(Canvas& fb, const Theme& t, const uint8_t (&slots)[6],
     sun(fb, t, ink, slots, stripe, animate);
 }
 
+// A single static widget covers rows 20–121 on the original and v1.1.
+// The main loop checks the controller before every frame and halts on loss.
+// This view never samples the RNG or infers a measure of key strength.
+inline void drawOriginal(Canvas& fb, const Theme& t, bool details) {
+    if (details) {
+        auto row = [&](int y, const char* label, const char* value, uint16_t color) {
+            fb.drawText(11, y, label, t.fgSecondary);
+            fb.drawText(228 - fb.textWidth(value), y, value, color);
+        };
+        row(0, "Source", "ESP32-S3 hardware RNG", t.fgPrimary);
+        row(14, "Radio", "Bluetooth enabled", t.accent);
+        row(28, "Motion", "No sensor on this model", t.fgPrimary);
+        row(42, "Key size", "8 x 32 bytes", t.fgPrimary);
+    } else {
+        for (int i = 0; i < 53; ++i) {
+            const int x = (13 + i * 53) % SCREEN_W;
+            const int y = (i * i * 7 + i * 13) % 68 - 4;
+            if ((y >= 8 && y < 37) || (x > 87 && x < 153)) continue;
+            fb.setPixel(x, y, i % 3 ? t.divider : t.border);
+        }
+        const Ink ink[] = {inkFor(false, t), inkFor(true, t)};
+        constexpr uint8_t noReports[6]{};
+        sun(fb, t, ink, noReports, 0, false);
+        UI::star(fb, 45, 4, t.border);
+        UI::star(fb, 195, 4, t.border);
+        fb.drawText(9, 13, "HARDWARE RNG", t.fgPrimary);
+        fb.drawText(21, 26, "ESP32-S3", t.accent);
+        fb.drawText(168, 13, "BLUETOOTH", t.fgPrimary);
+        fb.drawText(174, 26, "ENABLED", t.accent);
+    }
+    UI::skyline(fb, 0, 84, SCREEN_W, t);
+    fb.drawHLine(0, 84, SCREEN_W, t.divider);
+    UI::center(fb, 90, details ? "Key bytes drawn only on request"
+                               : "No motion sensor on this model", t.fgSecondary);
+}
+
 } // namespace RelayArt

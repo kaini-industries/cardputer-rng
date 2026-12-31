@@ -4,20 +4,18 @@
 #include <utility/Adafruit_TCA8418/Adafruit_TCA8418_registers.h>
 #include <deque>
 
-// The pinned ADV keyboard driver claims its interrupt input during setup.
-constexpr int INPUT = 0;
-inline void pinMode(int, int) {}
-
 namespace m5 {
 // Both the pinned TCA8418 driver and the startup check use this controller.
 struct I2C_Class {
     std::deque<uint8_t> fifo;
     uint8_t registers[256]{};
     bool respond = true;
+    unsigned accesses = 0;
     int failedWrite = -1;
     bool failNextCount = false;
 
     bool readRegister(uint8_t addr, uint8_t reg, uint8_t* result, size_t length, uint32_t) {
+        ++accesses;
         if (!respond || addr != 0x34 || length != 1) return false;
         if (reg == TCA8418_REG_INT_STAT) {
             *result = fifo.empty() ? 0 : TCA8418_REG_STAT_K_INT;
@@ -40,6 +38,7 @@ inline I2C_Class In_I2C, Ex_I2C;
 struct I2C_Device {
     I2C_Device(uint8_t addr, uint32_t freq, I2C_Class* bus) : addr(addr), freq(freq), bus(bus) {}
     bool writeRegister8(uint8_t reg, uint8_t value) {
+        ++bus->accesses;
         if (!bus->respond || addr != 0x34 || reg == bus->failedWrite) return false;
         bus->registers[reg] = value;
         return true;
@@ -82,7 +81,8 @@ struct M5Unified {
     void begin(config_t = {}) {}
     void update() {}
     size_t getDisplayCount() const { return 1; }
-    board_t getBoard() const { return board_t::board_M5CardputerADV; }
+    board_t type = board_t::board_M5CardputerADV;
+    board_t getBoard() const { return type; }
 };
 }
 inline m5::M5Unified M5;

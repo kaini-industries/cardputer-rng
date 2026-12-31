@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check a Cardputer ADV build or release directory, optionally packaging it."""
+"""Check a universal Cardputer build or release directory, optionally packaging it."""
 
 import argparse
 import hashlib
@@ -13,6 +13,9 @@ from tempfile import TemporaryDirectory
 
 
 ROOT = Path(__file__).resolve().parents[1]
+ENVIRONMENT = "cardputer-adv"
+TARGET_MODELS = ("Cardputer", "Cardputer v1.1", "Cardputer-Adv")
+LAUNCHER_SLOT = 0xC0000
 FLASH_BYTES = 8 * 1024 * 1024
 # Arduino-ESP32 3.3.5 tools/partitions/default_8MB.csv and tools/pioarduino-build.py
 # Pin the complete layout so a build with a different OTA scheme cannot be shipped.
@@ -113,7 +116,8 @@ def package_files(images, partitions, source_id):
     if sums["boot_app0.bin"] != OTA_SHA256:
         raise ValueError("boot_app0.bin differs from Arduino-ESP32 3.3.5")
     metadata = {
-        "environment": "cardputer-adv",
+        "environment": ENVIRONMENT,
+        "target_models": TARGET_MODELS,
         "chip": "esp32s3",
         "flash_bytes": FLASH_BYTES,
         "source_sha256": source_id,
@@ -140,6 +144,8 @@ def verify(build, package=None, boot_app0=None, *, release=None, slot_size=None)
     check_image("bootloader.bin", images["bootloader.bin"], TABLE_OFFSET)
     app = images["firmware.bin"]
     check_image("firmware.bin", app, parts["app0"]["size"])
+    if b"ADV-BENCH-v1" in app:
+        raise ValueError("firmware.bin contains benchmark instrumentation. Rebuild the shipping firmware")
     # A Launcher installation can have a smaller slot than standalone app0.
     # Count the whole file, including alignment padding and the appended digest.
     if slot_size is not None:
@@ -198,7 +204,7 @@ def main():
                 parser.error("--build-flags must be used alone")
             print(f"""-DCARDPUTER_SOURCE_SHA256='"{source_sha256(ROOT)}"'""")
             return
-        build = args.release or args.raw_build or ROOT / ".pio/build/cardputer-adv"
+        build = args.release or args.raw_build or ROOT / ".pio/build" / ENVIRONMENT
         used, size = verify(build, args.package, args.boot_app0, release=args.release is not None,
                             slot_size=args.slot_size)
     except (OSError, ValueError) as exc:

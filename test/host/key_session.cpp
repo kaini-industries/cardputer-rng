@@ -1,4 +1,4 @@
-// Stock ADV key pipeline with deterministic hardware draws and IMU reports.
+// Shared key pipeline with deterministic hardware draws and optional IMU reports.
 #include "key_session.h"
 #include <algorithm>
 #include <array>
@@ -115,27 +115,27 @@ void testInterruptions() {
     finish(session);
     const auto* storage = session.data();
     M5.Imu.mask = gyro;
-    for (int stop = 0; stop < 8; ++stop) {
-        session.start();
-        for (int i = 0; i < stop; ++i) session.tick();
-        session.pollImu();
-        afterFill = [] { radioRunning = false; };
-        session.tick();
-        afterFill = nullptr;
-        assert(session.status() == State::Unavailable);
-        checkWiped(session, storage);
-        radioRunning = true;
-        session.tick();
-        assert(session.status() == State::Unavailable);
+    for (bool motion : {false, true}) {
+        M5.Imu.enabled = motion;
+        for (int stop = 0; stop < 8; ++stop) {
+            for (bool beforeDraw : {true, false}) {
+                session.start();
+                for (int i = 0; i < stop; ++i) session.tick();
+                session.pollImu();
+                const auto before = fillCount;
+                if (beforeDraw) radioRunning = false;
+                else afterFill = [] { radioRunning = false; };
+                session.tick();
+                afterFill = nullptr;
+                assert(fillCount == before + !beforeDraw);
+                assert(session.status() == State::Unavailable);
+                checkWiped(session, storage);
+                radioRunning = true;
+                session.tick();
+                assert(session.status() == State::Unavailable);
+            }
+        }
     }
-    session.start();
-    session.tick();
-    const auto before = fillCount;
-    radioRunning = false;
-    session.tick();
-    assert(fillCount == before && session.status() == State::Unavailable);
-    checkWiped(session, storage);
-    radioRunning = true;
     session.start();
     session.pollImu();
     session.tick();

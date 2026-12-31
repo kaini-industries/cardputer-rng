@@ -3,7 +3,7 @@
 #include <cardgfx.h>
 #include <cstring>
 
-// Shared drawing for the ADV's 240 x 135 panel. Keep the center 109 pixels
+// Shared drawing for the Cardputer's 240 x 135 panel. Keep the center 109 pixels
 // available for all thirteen key rows or the seven full-size die labels.
 namespace UI {
 using namespace CardGFX;

@@ -1,15 +1,10 @@
 #pragma once
 
-// Run the app with the pinned ADV keyboard reader, interrupt and register FIFO.
+// Run the app with M5Cardputer's real keyboard readers on simulated hardware.
 #include "main.cpp"
 #include <esp_random.h>
-#include <utility/Keyboard/KeyboardReader/IOMatrix.h>
 #include <cassert>
 #include <initializer_list>
-
-// Keyboard_Class also references the original Cardputer's reader.
-void IOMatrixKeyboardReader::begin() {}
-void IOMatrixKeyboardReader::update() {}
 
 namespace CardGFX::HAL {
 bool init(uint8_t, uint8_t) {
@@ -18,7 +13,9 @@ bool init(uint8_t, uint8_t) {
 }
 void clear(uint16_t) {}
 unsigned skyTransfers = 0;
+unsigned transfers = 0;
 void pushRegion(int16_t, int16_t y, uint16_t w, uint16_t h, const uint16_t*) {
+    ++transfers;
     if (y == 20 && w == SCREEN_W && h == 56) ++skyTransfers;
 }
 }

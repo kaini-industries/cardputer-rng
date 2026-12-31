@@ -13,11 +13,12 @@ CARDPUTER = CRYPTO.parent / "M5Cardputer/src"
 
 
 def test_keyboard(flags, sources, tmp):
-    # Compile the real ADV keyboard reader with a simulated TCA8418 FIFO.
-    # Rebuild the firmware objects with that reader's types, separate from
+    # Compile both pinned readers with simulated GPIO and a TCA8418 FIFO.
+    # Rebuild the firmware objects with the real keyboard types, separate from
     # the snapshot keyboard used in other suites.
     reader = [CARDPUTER / f"{unit}.cpp" for unit in (
         "M5Cardputer", "utility/Keyboard/Keyboard",
+        "utility/Keyboard/KeyboardReader/IOMatrix",
         "utility/Keyboard/KeyboardReader/TCA8418",
         "utility/Adafruit_TCA8418/Adafruit_TCA8418",
     )]
@@ -30,6 +31,8 @@ def test_keyboard(flags, sources, tmp):
     subprocess.run([flags[0], *includes, *flags[1:], "-funsigned-char",
                     HOST / "keyboard.cpp", *sources, *reader, "-o", exe], check=True)
     subprocess.run([exe], check=True)
+    # Give each board a fresh boot, including the global M5 and scene objects.
+    subprocess.run([exe, "--original"], check=True)
 
 
 def main():
@@ -65,6 +68,13 @@ def main():
             subprocess.run([*flags, HOST / f"{name}.cpp",
                             *(objects[p] for p in sources), "-o", exe], check=True)
             subprocess.run([exe], check=True)
+            if name == "app":
+                subprocess.run([exe, "original"], check=True)
+                for model in ("original", "adv"):
+                    for stage in ("sources", "coin", "coin-animation", "dice", "dice-animation",
+                                  "result", "usb-prompt", "usb-stream", "printer-prompt", "printer-stream"):
+                        subprocess.run([exe, model, stage], check=True)
+                print("Radio loss halted both boards across all 10 scenarios.", flush=True)
         test_keyboard(flags, firmware, tmp)
 
 

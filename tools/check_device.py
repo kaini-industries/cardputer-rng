@@ -1,4 +1,4 @@
-"""Check fresh, disposable ADV exports locally. Prints only aggregate counts."""
+"""Check fresh, disposable Cardputer exports locally. Prints only aggregate counts."""
 import argparse
 import hashlib
 import re
@@ -71,7 +71,7 @@ def observe(port, count, seconds):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--port', required=True, help='Local serial device for the ADV')
+    parser.add_argument('--port', required=True, help='Local serial device for the Cardputer')
     parser.add_argument('--count', type=int, default=4)
     parser.add_argument('--seconds', type=int, default=180)
     args = parser.parse_args()
@@ -87,7 +87,7 @@ def main():
             print('Generate a new disposable key. Press and release U, then Y. Never use these test values.',flush=True)
             return observe(port, args.count, args.seconds)
     except (serial.SerialException, OSError):
-        sys.exit('Serial port unavailable or disconnected. Close other monitors and check the ADV port.')
+        sys.exit('Serial port unavailable or disconnected. Close other monitors and check the Cardputer port.')
 
 if __name__ == '__main__':
     sys.exit(main())

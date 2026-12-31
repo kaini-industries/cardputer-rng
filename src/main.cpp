@@ -3,7 +3,7 @@
 #include <esp32-hal-bt.h>
 
 #if defined(ARDUINO_ARCH_ESP32) && (!defined(CONFIG_BT_CTRL_SLEEP_MODE_EFF) || CONFIG_BT_CTRL_SLEEP_MODE_EFF != 0)
-#error "The ADV hardware RNG requires an awake RF subsystem. Disable Bluetooth modem sleep."
+#error "The hardware RNG requires an awake RF subsystem. Disable Bluetooth modem sleep."
 #endif
 
 #include "rng_scene.h"
@@ -45,8 +45,10 @@ void stopWithError(const char* message) {
 
 void setup() {
     if (!CardGFX::init(1, 128)) return stopWithError(CardGFX::initError());
-    if (M5.getBoard() != m5::board_t::board_M5CardputerADV)
-        return stopWithError("Cardputer ADV required");
+    // The library identifies K132 and K132-V11 as the same matrix keyboard model.
+    const auto board = M5.getBoard();
+    if (board != m5::board_t::board_M5CardputerADV && board != m5::board_t::board_M5Cardputer)
+        return stopWithError("M5 Cardputer required");
 
     // The S3 hardware RNG uses the active RF subsystem. No Bluetooth
     // scanning, advertising, pairing or connection is needed.

@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+import os
 import shlex
 import struct
 import sys
@@ -11,11 +12,13 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
+from zipfile import ZipFile
 
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tools import verify_firmware as fw
+from tools import package_preview as preview
 
 
 def image(app, identity=b""):
@@ -67,6 +70,8 @@ class FirmwareTests(unittest.TestCase):
         self.assertEqual(fw.verify(self.out), (len(image(True, self.marker)), 0x330000))
         manifest = json.loads((self.out / "manifest.json").read_text())
         self.assertEqual(manifest["source_sha256"], self.source)
+        self.assertEqual(manifest["environment"], "cardputer-adv")
+        self.assertEqual(manifest["target_models"], ["Cardputer", "Cardputer v1.1", "Cardputer-Adv"])
         self.assertEqual({name: info["offset"] for name, info in manifest["images"].items()},
                          {"bootloader.bin": 0, "partitions.bin": 0x8000,
                           "boot_app0.bin": 0xE000, "firmware.bin": 0x10000})
@@ -106,6 +111,91 @@ class FirmwareTests(unittest.TestCase):
         with patch.object(sys, "argv", ["verify_firmware.py", "--build-flags"]), redirect_stdout(output):
             fw.main()
         self.assertEqual(shlex.split(output.getvalue()), [f'-DCARDPUTER_SOURCE_SHA256="{self.source}"'])
+
+    def test_benchmark_image_is_never_packaged(self):
+        (self.build / "firmware.bin").write_bytes(image(True, self.marker + b"ADV-BENCH-v1"))
+        with self.assertRaisesRegex(ValueError, "benchmark"):
+            fw.verify(self.build, self.out, self.ota)
+        self.assertFalse(self.out.exists())
+
+    def prepare_preview(self):
+        raw = fw.ROOT / ".pio/build/cardputer-adv"
+        raw.mkdir(parents=True)
+        for name in ("bootloader.bin", "firmware.bin", "partitions.bin"):
+            (raw / name).write_bytes((self.build / name).read_bytes())
+        packages = self.build / "packages"
+        ota = packages / "framework-arduinoespressif32/tools/partitions/boot_app0.bin"
+        ota.parent.mkdir(parents=True)
+        ota.write_bytes(self.ota.read_bytes())
+        self.enterContext(patch.dict(os.environ, {"PLATFORMIO_PACKAGES_DIR": str(packages)}))
+        for name in preview.NOTICES:
+            (fw.ROOT / name).write_text(name)
+        self.revision = "a" * 40 + "-dirty\n"
+        self.enterContext(patch.object(preview, "revision", return_value=self.revision))
+        return raw
+
+    def test_preview_build_verify_and_repeat(self):
+        raw = self.prepare_preview()
+        output = fw.ROOT / "release/universal-preview"
+        with patch.object(preview.subprocess, "run") as run, redirect_stdout(io.StringIO()):
+            with patch.object(sys, "argv", ["package_preview.py"]):
+                preview.main()
+            run.assert_called_once_with(["pio", "run", "-e", "cardputer-adv"], cwd=fw.ROOT, check=True)
+            with patch.object(sys, "argv", ["package_preview.py", "--verify", str(output)]):
+                preview.main()
+            original = (output / "SHA256SUMS").read_bytes()
+            (output / "personal.txt").write_text("keep")
+            with patch.object(sys, "argv", ["package_preview.py", "--skip-build", "--output", str(output)]):
+                preview.main()
+            self.assertEqual(run.call_count, 1)
+        self.assertEqual((output / "personal.txt").read_text(), "keep")
+        self.assertEqual((output / "SHA256SUMS").read_bytes(), original)
+        self.assertEqual((output / "REVISION").read_text(), self.revision)
+        with ZipFile(output / preview.STANDALONE) as archive:
+            self.assertEqual(archive.read("firmware.bin"), (output / preview.LAUNCHER).read_bytes())
+            self.assertEqual(archive.read("firmware.bin"), (raw / "firmware.bin").read_bytes())
+            for name in preview.EXTRAS:
+                self.assertEqual(archive.read(name), (output / name).read_bytes())
+
+    def test_preview_refuses_conflicts_and_failed_rebuilds(self):
+        raw = self.prepare_preview()
+        self.out.mkdir()
+        (self.out / "LICENSE").write_text("unrelated")
+        with self.assertRaisesRegex(ValueError, "refusing"):
+            preview.package_preview(self.out, self.revision)
+        self.assertEqual((self.out / "LICENSE").read_text(), "unrelated")
+        (self.out / "LICENSE").unlink()
+        preview.package_preview(self.out, self.revision)
+        original = {path.name: path.read_bytes() for path in self.out.iterdir()}
+        for identity, reason in [(b"stale", "source identity"),
+                                 (self.marker + bytes(0xc0000), "Launcher slot")]:
+            with self.subTest(reason=reason):
+                (raw / "firmware.bin").write_bytes(image(True, identity))
+                with self.assertRaisesRegex(ValueError, reason):
+                    preview.package_preview(self.out, self.revision)
+                self.assertEqual({p.name: p.read_bytes() for p in self.out.iterdir()}, original)
+
+    def test_preview_verification_checks_contents_beyond_outer_checksums(self):
+        self.prepare_preview()
+        preview.package_preview(self.out, self.revision)
+        with self.assertRaisesRegex(ValueError, "REVISION"):
+            preview.verify_preview(self.out, "another revision")
+        launcher = self.out / preview.LAUNCHER
+        original = launcher.read_bytes()
+        launcher.write_bytes(image(True, self.marker + b"other app"))
+        with self.assertRaisesRegex(ValueError, "SHA256SUMS"):
+            preview.verify_preview(self.out, self.revision)
+        with self.assertRaisesRegex(ValueError, "refusing"):
+            preview.package_preview(self.out, self.revision)
+        (self.out / "SHA256SUMS").write_bytes(preview.checksums(self.out))
+        with self.assertRaisesRegex(ValueError, "apps differ"):
+            preview.verify_preview(self.out, self.revision)
+        launcher.write_bytes(original)
+        with ZipFile(self.out / preview.STANDALONE, "a") as archive:
+            archive.writestr("../unexpected-file", "unexpected")
+        (self.out / "SHA256SUMS").write_bytes(preview.checksums(self.out))
+        with self.assertRaisesRegex(ValueError, "ZIP entries"):
+            preview.verify_preview(self.out, self.revision)
 
     def test_unidentified_or_ambiguous_build_is_rejected(self):
         for marker in (b"", self.marker * 2, self.marker[:-2] + b"X\0"):

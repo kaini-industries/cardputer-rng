@@ -1,5 +1,6 @@
 #include "keyboard_fixture.h"
 #include <algorithm>
+#include <string_view>
 
 namespace {
 void testStartup() {
@@ -487,9 +488,194 @@ void testSourcesRadioLoss() {
     loop();
     assert(M5.Imu.updates == polls && fillCount == fills && Serial.sent.empty() && Serial1.sent.empty());
 }
+
+namespace original {
+// Physical switches on the K132 and K132-V11. Unlike the ADV FIFO, a
+// single scan can report several new keys or a release and press together.
+struct Switch { unsigned line, pin; };
+constexpr Switch enter{1, 7}, back{7, 13}, fn{5, 13}, shift{1, 13}, ctrl{4, 13};
+constexpr Switch up{1, 6}, down{0, 6}, space{0, 7}, two{7, 15}, e{2, 15};
+constexpr Switch u{2, 4}, p{6, 6}, y{6, 4}, n{4, 5}, t{2, 3}, b{0, 4};
+
+void scan(std::initializer_list<Switch> held = {}, int frames = 1) {
+    std::fill_n(matrixKeys, 8, 0);
+    for (auto key : held) matrixKeys[key.line] |= 1u << key.pin;
+    while (frames--) {
+        loop();
+        assert(running && M5Cardputer.Keyboard.isPressed() == held.size());
+        assert(!M5Cardputer.In_I2C.accesses && !M5Cardputer.Ex_I2C.accesses);
+        assert(!M5.Imu.updates && !M5.Imu.reads);
+    }
 }
 
-int main() {
+void tap(Switch key) {
+    scan({key});
+    scan();
+}
+
+void sources() {
+    scan({e, enter});
+    scan();
+    assert(scenes().active() == &menuScene && !fillCount);
+    for (int choice = 0; choice < 3; ++choice) {
+        if (choice) tap(down);
+        scan({e});
+        scan({e, enter});
+        scan({enter});
+        scan();
+        assert(scenes().active() == &sourcesScene);
+        for (int view = 0; view < 2; ++view) {
+            const auto before = HAL::transfers;
+            scan({}, 65);
+            assert(HAL::transfers == before);
+            tap(space);
+            assert(HAL::transfers > before);
+        }
+        scan({fn, back, enter});
+        scan();
+        assert(scenes().active() == &menuScene && menuScene.menuList.selected() == choice);
+    }
+    assert(!hardwareReads && !fillCount && Serial.sent.empty() && Serial1.sent.empty());
+
+    tap(e);
+    tap(space);
+    tap(enter);
+    scan({}, 6);
+    assert(scenes().active() == &rngScene && fillCount == 7);
+    M5Cardputer.BtnA.pressed = true;
+    scan({enter}); // G0 beats Enter and cancels before the final block.
+    M5Cardputer.BtnA.pressed = false;
+    scan({enter});
+    scan();
+    assert(scenes().active() == &menuScene && menuScene.menuList.selected() == 2 && fillCount == 7);
+}
+
+void games() {
+    tap(up);
+    tap(enter);
+    assert(scenes().active() == &coinScene);
+    tap(space);
+    hardwareWords = {1};
+    scan({enter}, 2 * CoinScene::ANIM_TOTAL);
+    scan();
+    assert(coinScene.bestOfThree && coinScene.tails == 1 && hardwareReads == 1);
+    tap(back);
+    tap(down);
+    tap(enter);
+    tap(down);
+    assert(scenes().active() == &diceScene && diceScene.diceList.selected() == 1);
+    hardwareWords = {5, 0};
+    tap(two);
+    assert(diceScene.lastResult == 6 && diceScene.secondResult == 1);
+    scan({back, enter}, 10);
+    scan();
+    assert(diceScene.selectingDie);
+    tap(enter);
+    assert(diceScene.hasResult && !diceScene.secondResult);
+    tap(back);
+    tap(back);
+    tap(up);
+    tap(up);
+    assert(scenes().active() == &menuScene && menuScene.menuList.selected() == 0);
+}
+
+void output() {
+    const auto before = fillCount;
+    tap(e);
+    tap(enter);
+    scan({}, 7);
+    assert(scenes().active() == &rngScene && fillCount == before + 8 && fillBytes == fillCount * 32);
+    for (auto request : {u, p}) {
+        scan({request});
+        scan({request, y});
+        scan({y});
+        scan();
+        scan({request});
+        scan({y}); // Same key count, no all-up scan between keys.
+        scan();
+        for (auto other : {fn, ctrl, shift, n}) {
+            tap(request);
+            scan({y, other});
+            scan({y});
+            scan();
+        }
+        scan({}, 10);
+        assert(Serial.sent.empty() && Serial1.sent.empty() && !Serial1);
+    }
+
+    tap(u);
+    scan({y}, 10);
+    assert(Serial.sent.empty());
+    scan();
+    const auto partial = Serial.sent.size();
+    assert(partial && Serial.sent.starts_with("--- KEY (OTP) ---\n"));
+    tap(n);
+    scan({}, 20);
+    assert(scenes().active() == &rngScene && Serial.sent.size() == partial);
+    Serial.sent.clear();
+    tap(u);
+    tap(y);
+    scan({}, 20);
+    assert(Serial.sent.find("--- KEY (raw hex) ---") != std::string::npos);
+    Serial.sent.clear();
+
+    tap(p);
+    tap(b);
+    tap(t);
+    scan({}, 40);
+    assert(Serial1.sent.find("GROVE TEST  19200") != std::string::npos);
+    Serial1.sent.clear();
+    tap(space);
+    tap(two);
+    scan({y}, 10);
+    assert(!Serial1 && Serial1.sent.empty());
+    scan();
+    assert(Serial1 && Serial1.tx == 1 && Serial1.rx == -1);
+    scan({}, 180);
+    const auto half = Serial1.sent.size() / 2;
+    assert(!Serial1 && half >= 252 && Serial1.sent.substr(0, half) == Serial1.sent.substr(half));
+    assert(Serial1.sent.find("1-9 0 A-Z  N=252\n") != std::string::npos);
+    Serial1.sent.clear();
+    tap(p);
+    tap(y);
+    scan({}, 10);
+    assert(Serial1.sent.empty() && Serial.sent.empty() && !Serial1);
+    tap(back);
+}
+
+void run() {
+    M5.type = m5::board_t::board_M5Cardputer;
+    M5.Imu.enabled = false;
+    M5Cardputer.In_I2C.respond = false;
+    setup();
+    assert(running && radioRunning && !keyboardInterrupt && scenes().active() == &bootScene);
+    scan({enter}, 20);
+    scan();
+    assert(scenes().active() == &menuScene && !fillCount);
+    sources();
+    games();
+    output();
+
+    const auto fills = fillCount;
+    tap(enter);
+    afterFill = [] { radioRunning = false; };
+    loop();
+    afterFill = nullptr;
+    loop();
+    assert(!running && scenes().empty() && fillCount == fills + 2);
+    assert(M5Cardputer.Display.message == "RNG radio stopped");
+    assert(Serial.sent.empty() && Serial1.sent.empty());
+    std::puts("Original Cardputer matrix keyboard checks passed");
+}
+} // namespace original
+}
+
+int main(int argc, char** argv) {
+    if (argc == 2 && std::string_view(argv[1]) == "--original") {
+        original::run();
+        return 0;
+    }
+    assert(argc == 1);
     testStartup();
     testModifierMapping();
     testOverlappingReturn();

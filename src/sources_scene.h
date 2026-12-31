@@ -75,8 +75,12 @@ class SourcesScene : public CardGFX::Scene {
     } sky;
 
     struct Base : CardGFX::Widget {
+        bool original = false;
+        bool details = false;
+
         void onDraw(CardGFX::Canvas& fb, const CardGFX::Theme& t) override {
-            RelayArt::drawBase(fb, t);
+            if (original) RelayArt::drawOriginal(fb, t, details);
+            else RelayArt::drawBase(fb, t);
         }
     } base;
 
@@ -98,21 +102,36 @@ class SourcesScene : public CardGFX::Scene {
                            : "[ENT] Generate  [SPC] Still  [`] Menu");
     }
 
+    void setDetails(bool details) {
+        base.details = details;
+        base.markDirty();
+        hint.setText(details ? "[ENT] Generate [SPC] Skyline [`] Menu"
+                             : "[ENT] Generate [SPC] Details [`] Menu");
+    }
+
 public:
     explicit SourcesScene(Scene& rng) : Scene("sources"), generation(rng) {}
 
     void setup() {
         header.setBounds({0, 0, CardGFX::SCREEN_W, 20});
         header.setCenter("ENTROPY SOURCES");
-        sky.setBounds({0, 20, CardGFX::SCREEN_W, 56});
-        base.setBounds({0, 76, CardGFX::SCREEN_W, UI::FOOT - 76});
         addWidget(&header);
-        addWidget(&sky);
+        // The original and v1.1 need only a static body. A temporarily
+        // unavailable ADV sensor must keep its Night Relay OFF state.
+        base.original = M5.getBoard() == m5::board_t::board_M5Cardputer;
+        if (base.original) {
+            base.setBounds({0, 20, CardGFX::SCREEN_W, UI::FOOT - 20});
+        } else {
+            sky.setBounds({0, 20, CardGFX::SCREEN_W, 56});
+            base.setBounds({0, 76, CardGFX::SCREEN_W, UI::FOOT - 76});
+            addWidget(&sky);
+        }
         addWidget(&base);
         addWidget(&hint);
     }
 
     void onEnter() override {
+        if (base.original) return setDetails(false);
         sky.history.start = millis();
         sky.history.enabled = M5.Imu.isEnabled();
         setStill(false);
@@ -121,7 +140,7 @@ public:
     void onExit() override { sky.history = {}; }
 
     void observe(ImuReport report) {
-        if (sky.history.observe(millis(), report, sky.still)) sky.markDirty();
+        if (!base.original && sky.history.observe(millis(), report, sky.still)) sky.markDirty();
     }
 
     bool onInput(const CardGFX::InputEvent& event) override {
@@ -132,8 +151,10 @@ public:
             return true;
         }
         if (input().isBackActive() || !input().isOnlyKeyPressed(event.key)) return false;
-        if (event.key == Key::SPACE) setStill(!sky.still);
-        else if (event.key == Key::ENTER) scenes().replace(&generation, Transition::None);
+        if (event.key == Key::SPACE) {
+            if (base.original) setDetails(!base.details);
+            else setStill(!sky.still);
+        } else if (event.key == Key::ENTER) scenes().replace(&generation, Transition::None);
         else return false;
         return true;
     }

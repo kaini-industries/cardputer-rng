@@ -1,12 +1,22 @@
-# Cardputer ADV RNG
+# Cardputer RNG · Universal preview
 
-[![Cardputer ADV firmware](https://github.com/kaini-industries/cardputer-rng/actions/workflows/firmware.yml/badge.svg?branch=main)](https://github.com/kaini-industries/cardputer-rng/actions/workflows/firmware.yml)
+Generate a 256-byte random key on the original M5Stack Cardputer, v1.1 or ADV and print one or two matching pads over the Grove port. Choose **00–49** or **1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ**. Key generation, coin flips and dice work on battery without a printer or network connection.
 
-Generate a 256-byte random key on an [M5Stack Cardputer ADV](https://docs.m5stack.com/en/core/Cardputer-Adv) and print one or two matching pads over the Grove port. Choose **00–49** or **1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ**. Key generation, coin flips and dice work on battery without a printer or network connection.
+**This branch is a preview.** All three models use one image. Testing so far covers simulated boards. Stable release requires a [physical ADV comparison](test/adv_benchmark/README.md) against [v0.8](https://github.com/kaini-industries/cardputer-rng/releases/tag/v0.8), the existing ADV-only release.
 
-[v0.8 Launcher BIN](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.8/Cardputer-RNG-ADV-v0.8.bin) · [v0.8 standalone ZIP](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.8/cardputer-adv-v0.8-firmware.zip) · [Release notes](https://github.com/kaini-industries/cardputer-rng/releases/tag/v0.8) · [Install](#install) · [Grove wiring and printing](#print-a-pad-over-grove) · [Controls](#controls) · [Build and test](#build-and-test)
+[Launcher BIN](bin/cardputer-adv/firmware.bin) · [Standalone files](bin/cardputer-adv/) · [Install](#install) · [Grove printing](#print-a-pad-over-grove) · [Controls](#controls) · [Build and test](#build-and-test) · [Implementation and release plan](docs/universal-firmware.md)
 
-## Night Relay in v0.8
+| Model | Keyboard | Entropy Sources with **E** | **Space** |
+| --- | --- | --- | --- |
+| [Original K132](https://docs.m5stack.com/en/core/Cardputer) | Matrix | Hardware RNG skyline | Technical details |
+| [v1.1 K132-V11](https://docs.m5stack.com/en/core/Cardputer_v1.1) | Matrix | Hardware RNG skyline | Technical details |
+| [ADV](https://docs.m5stack.com/en/core/Cardputer-Adv) | TCA8418 | Night Relay | Still view with live labels |
+
+On the original and v1.1, **Space** shows the RNG source, Bluetooth controller status, motion sensor availability and draw size. The controller runs without pairing. **Enter** generates immediately and **backtick** restores your menu selection.
+
+![Simulated original Cardputer showing the hardware RNG skyline](docs/images/original-sources-skyline.png)
+
+## Night Relay on the ADV
 
 Press **E** from any main menu choice to open [Entropy Sources](docs/entropy-sources.md). Mint slashes from the left tower mark fresh accelerometer reports. Paired pink dots from the right mark gyroscope reports. When both sensors report in the same 200 ms interval, a white line joins the two halves of the sun.
 
@@ -39,26 +49,26 @@ Printing has been tested in simulation only. Before connecting a printer, [check
 > [!WARNING]
 > **Upgrading from v0.1 or v0.2?** Leave the expansion bus disconnected. The old transistor circuit can exceed the [ESP32-S3 GPIO voltage limit](https://docs.espressif.com/projects/esp-faq/en/latest/hardware-related/hardware-design.html#what-is-the-voltage-tolerance-of-gpios-of-esp-chips). Power off the board and unplug USB before removing any old wiring.
 
-This build targets the **Cardputer ADV only**. Back up anything you want to keep on the board before changing firmware. The old CoreS3 build used a different partition layout. [SHA-256 checksums](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.8/SHA256SUMS) cover the v0.8 firmware and preview downloads.
+Back up your device before changing firmware. Use files from one preview build. The legacy folder name `cardputer-adv` is shared by all three targets. Verify the [checksums](bin/cardputer-adv/SHA256SUMS) for the branch files or use the checksums bundled with the preview.
 
 ### Keep bmorcelli Launcher
 
-Copy [`Cardputer-RNG-ADV-v0.8.bin`](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.8/Cardputer-RNG-ADV-v0.8.bin) to your SD card. Install it from [Launcher](https://github.com/bmorcelli/Launcher) and leave **Boot to Launcher** enabled. The app runs from internal flash once installed. The standalone flash and PlatformIO upload instructions below replace Launcher.
+Copy `Cardputer-RNG-Universal-Preview.bin` or the branch's [firmware.bin](bin/cardputer-adv/firmware.bin) to your SD card. Install it from [Launcher](https://github.com/bmorcelli/Launcher) and leave **Boot to Launcher** enabled. The app runs from internal flash once installed. The standalone flash and PlatformIO upload instructions below replace Launcher.
 
-The Launcher BIN matches [`firmware.bin`](bin/cardputer-adv/firmware.bin) in the v0.8 checkout. It uses **752,752 bytes**, leaving **33,680 bytes free** in a 768 KiB slot. Slot sizes depend on your installed apps. Check the image with `python3 tools/verify_firmware.py --slot-size 0xc0000 bin/cardputer-adv` from the project root. Substitute your slot size in bytes if it differs.
+The checked-in app uses **753,744 bytes**, leaving **32,688 bytes free** in a 768 KiB slot. Slot sizes depend on your installed apps. Check the image with `python3 tools/verify_firmware.py --slot-size 0xc0000 bin/cardputer-adv` from the project root. Substitute your slot size in bytes if it differs.
 
 ### Standalone installation
 
-1. Extract the [v0.8 standalone ZIP](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.8/cardputer-adv-v0.8-firmware.zip) and open the extracted folder in a terminal, or use [`bin/cardputer-adv/`](bin/cardputer-adv/) in the v0.8 checkout. Keep the four images, manifest and checksums from the same build together.
-2. Connect the ADV with a USB data cable. If it doesn't enter [download mode](https://docs.m5stack.com/en/core/Cardputer-Adv#download-mode), switch it off, hold **G0** while connecting USB, then release G0 once it powers up.
-3. With [esptool 5](https://docs.espressif.com/projects/esptool/en/latest/esp32s3/esptool/basic-commands.html) installed, replace `PORT` with the ADV's serial port and flash the matching image set.
+1. Extract `cardputer-rng-universal-preview-firmware.zip` and open the extracted folder in a terminal, or use [bin/cardputer-adv/](bin/cardputer-adv/) on this branch. Keep the four images, manifest and checksums from the same build together.
+2. Connect the Cardputer with a USB data cable. If necessary, use the download mode directions for your model in the manufacturer links above.
+3. With [esptool 5](https://docs.espressif.com/projects/esptool/en/latest/esp32s3/esptool/basic-commands.html) installed, replace `PORT` with the Cardputer's serial port and flash the matching image set.
 
 ```sh
 shasum -a 256 -c SHA256SUMS && \
 esptool --chip esp32s3 --port PORT write-flash 0x0 bootloader.bin 0x8000 partitions.bin 0xe000 boot_app0.bin 0x10000 firmware.bin
 ```
 
-On Linux, replace `shasum -a 256` with `sha256sum`. Flashing starts only if all checksums pass. If any check fails, download the package again before flashing. Reset the ADV with G0 released to open the menu.
+On Linux, replace `shasum -a 256` with `sha256sum`. Flashing starts only if all checksums pass. If any check fails, download the package again before flashing. Reset the device with G0 released to open the menu.
 
 Prefer PlatformIO? Follow [Build and test](#build-and-test), then run `pio run -e cardputer-adv -t upload` from the project root.
 
@@ -76,16 +86,16 @@ The [Cardputer ADV specifications](https://docs.m5stack.com/en/core/Cardputer-Ad
 | 1 A continuous | An [ADV owner asking about the expansion header](https://www.reddit.com/r/CardPuter/comments/1w17f85) reports that M5Stack recommended this limit for the **whole device**. |
 | 300 mA | [Atomic Creations](https://atomiccreations.co/blogs/news/cardputer-gpio-pinout) uses this conservative design limit for Grove peripherals. It is an independent recommendation. |
 
-Supplying 12.5 W from a 3.7 V battery would draw about 3.38 A before conversion losses. Keep the printer on external power even when the ADV is plugged into USB.
+Supplying 12.5 W from a 3.7 V battery would draw about 3.38 A before conversion losses. Keep the printer on external power even when the Cardputer is plugged into USB.
 
 ### Wire the printer
 
 > [!WARNING]
-> Switch off both devices, disconnect the printer supply and unplug USB before wiring. **Leave the red Grove 5 V wire disconnected.** Use the printer's TTL serial connector. RS-232 voltages can damage the ADV.
+> Switch off both devices, disconnect the printer supply and unplug USB before wiring. **Leave the red Grove 5 V wire disconnected.** Use the printer's TTL serial connector. RS-232 voltages can damage the Cardputer.
 
 ![Cardputer ADV Grove white GPIO1 TX to printer TTL RX after checking logic levels, black to shared ground, red and yellow disconnected. A separate regulated 5 V supply connects directly to the printer’s positive and negative POWER terminals.](docs/images/grove-printer-wiring.svg)
 
-The diagram shows electrical connections. Follow the markings on your printer for the physical pin order and polarity. The wire colors below refer to the [ADV Grove cable](https://docs.m5stack.com/en/core/Cardputer-Adv) only.
+The diagram shows the ADV. All three models use Grove GPIO1 for TX and share ground. Confirm the pin labels against the model links above. Follow the markings on your printer for the physical pin order and polarity. The wire colors below refer to the [ADV Grove cable](https://docs.m5stack.com/en/core/Cardputer-Adv) only.
 
 | From | To |
 | --- | --- |
@@ -101,7 +111,7 @@ Run **both** power leads directly from the supply to the printer. The black Grov
 
 ### Test first
 
-1. Load paper, power the printer and ADV, then choose **Generate Key**. Press and release **P** for **Grove Print**.
+1. Load paper, power the printer and Cardputer, then choose **Generate Key**. Press and release **P** for **Grove Print**.
 2. Press **B** to cycle 9600, 19200, 38400, 57600 and 115200 baud (8N1). The setting lasts until restart. The [EM5822H specification](https://en.donnwei.com/?page_id=24880&post_type=products) suggests 9600 as a starting point. Check your unit's serial settings.
 3. Tap **T**. The test slip contains fixed samples and the baud rate only. Verify the following lines print clearly without wrapping. Check that you can distinguish `0` from `O` and `1` from `I`. If output is missing or garbled, check power, TTL wiring and baud before sending a pad.
 
@@ -134,7 +144,7 @@ Use **`;`** to move up and **`.`** to move down. Hold either key to repeat. **En
 | Screen | Controls | Backtick |
 | --- | --- | --- |
 | Main menu | **E** opens Entropy Sources from any highlighted choice. **Enter** selects the highlighted choice. | Stays on the menu. |
-| Entropy Sources | **Space** switches between animation and still mode. **Enter** starts generation. | Restores the previous menu choice. |
+| Entropy Sources | **Space** toggles skyline/details on the original and v1.1 or animation/still mode on ADV. **Enter** starts generation. | Restores the previous menu choice. |
 | Flip a Coin | **Enter** flips once. **Space** switches between single flips and best of three, resetting the score. | Returns to the main menu. Reopening starts in single-flip mode. |
 | Best of three | **Enter** flips once. Watch the scores in the top corners. After a win, **Enter** starts a rematch. | Leaves the match and returns to the main menu. |
 | Die picker | Choose d4, d6, d8, d10, d12, d20, or d100. Press **Enter** for one die or **2** for a pair. | Returns to the main menu. |
@@ -160,7 +170,7 @@ OTP and Digits skip bytes 250–255. Alphanum skips 252–255. This gives every 
 
 ## USB export
 
-The result stays on the ADV by default. Open a trusted USB serial monitor at 115200 baud with DTR enabled. For example, run `pio device monitor -b 115200`. The port may change after flashing.
+The result stays on the Cardputer by default. Open a trusted USB serial monitor at 115200 baud with DTR enabled. For example, run `pio device monitor -b 115200`. The port may change after flashing.
 
 Press and release **U**, then press and release **Y** within ten seconds. The app sends the **entire key** in the original four USB sections (OTP, Digits, Binary and Hex) regardless of the displayed page. The text uses LF line endings, continuous binary digits, and 32 bytes per line of compact hex.
 
@@ -175,7 +185,7 @@ Press and release **U**, then press and release **Y** within ten seconds. The ap
 
 **Key generation.** [Startup](src/main.cpp) checks the board, display, framebuffer, and keyboard. It enables the Bluetooth controller with modem sleep disabled to keep the [ESP32-S3 hardware RNG's radio source](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/system/random.html) active. The app does not scan, advertise, pair, or send keys over Bluetooth.
 
-[KeySession](src/key_session.h) polls the IMU on every screen. It hashes fresh sensor flags and the corresponding X, Y, and Z readings. Each request draws eight 32-byte blocks from `esp_fill_random()`, one per frame. When motion data is available, HMAC-SHA256 combines the new block as the key with the accumulated motion digest as the message. Each digest is used once. Without fresh reports, the app keeps the new hardware block directly.
+Every model uses the same hardware RNG. The original and v1.1 have no onboard motion sensor and need no substitute input. On the ADV, [KeySession](src/key_session.h) polls the enabled IMU on every screen. It hashes fresh sensor flags and the corresponding X, Y, and Z readings. Each request draws eight 32-byte blocks from `esp_fill_random()`, one per frame. When motion data is available, HMAC-SHA256 combines the new block as the key with the accumulated motion digest as the message. Each digest is used once. Without fresh reports, the app keeps the new hardware block directly.
 
 The app displays a result only after all eight blocks finish. Cancelling, leaving, or regenerating clears the previous key and fingerprint. If the radio controller stops, the app clears the key and halts. The app does not intentionally save results to flash. A system crash dump could contain fragments of data in memory.
 
@@ -191,20 +201,23 @@ source .venv/bin/activate
 python -m pip install platformio==6.1.18
 pio run -e cardputer-adv
 python tools/test_host.py
+python test/extended/check_host.py
 python -m unittest discover -s test -p 'test_*.py' -v
 python tools/verify_firmware.py --slot-size 0xc0000
 python tools/verify_firmware.py --slot-size 0xc0000 bin/cardputer-adv
+python tools/package_preview.py --skip-build
+python tools/package_preview.py --verify release/universal-preview
 ```
 
-[PlatformIO](platformio.ini) uses the StampS3 profile with the ADV display, 8 MB flash, `default_8MB.csv`, and no PSRAM. The [CardGFX renderer](lib/cardgfx/README.md) allocates one 64,800-byte RGB565 framebuffer in internal RAM.
+[PlatformIO](platformio.ini) keeps the environment name `cardputer-adv` for all three models. It uses the StampS3 profile with automatic Cardputer detection, 8 MB flash, `default_8MB.csv`, and no PSRAM. The [CardGFX renderer](lib/cardgfx/README.md) allocates one 64,800-byte RGB565 framebuffer in internal RAM.
 
-After changing firmware sources, rebuild with PlatformIO. Run `python tools/verify_firmware.py --package bin/cardputer-adv` to refresh the checked-in package, then verify that directory again. The verifier compares an embedded digest of the build inputs with the current source tree. [GitHub Actions](.github/workflows/firmware.yml) runs the host tests, builds the firmware, checks both packages, and uploads the build with its Git revision.
+After changing firmware sources, rebuild with PlatformIO. Run `python tools/verify_firmware.py --package bin/cardputer-adv` to refresh the checked-in package, then verify that directory again. The verifier compares an embedded digest of the build inputs with the current source tree. [GitHub Actions](.github/workflows/firmware.yml) runs the host tests, builds the firmware, checks both packages, and uploads a preview artifact with the Git revision. The local packaging commands create the Launcher BIN, standalone ZIP and checksums under `release/universal-preview/`.
 
 ### What has been checked
 
-A temporary Night Relay test build passed [61 checks on a USB-powered ADV](docs/entropy-sources.md#verification) using the onboard sensors, display and simulated key presses.
+The [automated tests](test/README) exercise both keyboard drivers, with and without onboard motion, and check controller loss, cancellation, USB confirmation, both pad formats and the two-copy limit. The extended checks include 1,000 simulated rounds and 4,096 deterministic key sessions compared with an independent reference, including 1,024 without an IMU. These tests cannot establish physical timing or entropy.
 
-The [automated tests](test/README) include seven C++ host suites and Python checks for firmware packaging and the extended verifier. The printer tests check both pad formats, matching copies, the two-copy limit, cancellation, simulated UART failures and keyboard confirmation. To repeat the optional extended checks after building, run `python test/extended/check_host.py`. They covered 1,000 simulated play sessions, 28,027 screen comparisons, 4,096 key generations against an independent reference, and USB interruption and retry. The game tests use deliberately balanced inputs.
+**Earlier ADV evidence.** A temporary Night Relay test build passed [61 checks on a USB-powered ADV](docs/entropy-sources.md#verification) using the onboard sensors, display and simulated key presses. Physical verification of this universal build is pending on all three models.
 
 The v0.5 simulations check all six ways to finish a best-of-three match, rematches, both celebrations, and pairs at every die size up to `100 + 100`. They also exercise the ADV keyboard driver with simulated key presses. These new game modes still need a physical playtest.
 
@@ -213,10 +226,10 @@ On a Cardputer ADV, a temporary **v0.4** test build fed switch events through th
 ### Try it on the board
 
 - Boot on battery and watch the rain give way to the menu. Boot again over USB and hold **Enter** during the rain. The menu should stay on **Generate Key** without starting a request.
-- Highlight **Roll Dice**, tap **E**, then try **Space** twice. The labels should keep updating while the trails are hidden. Tap backtick and check that **Roll Dice** stays selected. Reopen Sources and tap **Enter** to generate a disposable key.
+- Highlight **Roll Dice**, tap **E**, then try **Space** twice. Check the technical details on the original or v1.1. On the ADV, the labels should keep updating while the trails are hidden. Tap backtick and check that **Roll Dice** stays selected. Reopen Sources and tap **Enter** to generate a disposable key.
 - Try a single flip, then press **Space** and play a match. Check that a rematch resets the scores before the first flip lands.
 - Highlight d6, press **2**, and check the sum. Reroll with **Enter**. Tap **backtick** for the picker, press **Enter** for one die, then tap **backtick** twice to reach the menu.
-- Generate disposable results at rest and in motion. Look for `+IMU`, switch formats, and verify that the fingerprint stays fixed.
+- Generate disposable results at rest and in motion. Expect a plain header on both originals and `+IMU` only when reports contributed on the ADV. Switch formats and verify that the fingerprint stays fixed.
 - Try cancelling, regenerating, and leaving the key screen. Check that USB stays quiet until confirmation.
 - Follow the [Grove test](#test-first). With disposable data, compare two numeric slips, check that a third is blocked, then generate a new key for an alphanumeric pair. Stop a job with **N** and verify no further rows start.
 - To compare all four exported formats, close other serial monitors and run `python tools/check_device.py --port PORT` with pyserial installed. Use fresh disposable results only. The checker prints aggregate counts and saves no key data.

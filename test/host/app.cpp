@@ -36,16 +36,17 @@ void cancel() {
     loop();
 }
 
-void boot() {
+void boot(bool original = false) {
     auto& message = M5Cardputer.Display.message;
     panelAvailable = false;
     setup();
     assert(!running && message == "Display init failed");
     panelAvailable = true;
-    M5.type = m5::board_t::board_M5Cardputer;
+    M5.type = m5::board_t::board_unknown;
     setup();
-    assert(!running && message == "Cardputer ADV required" && !radioRunning);
-    M5.type = m5::board_t::board_M5CardputerADV;
+    assert(!running && message == "M5 Cardputer required" && !radioRunning);
+    M5.type = original ? m5::board_t::board_M5Cardputer : m5::board_t::board_M5CardputerADV;
+    M5.Imu.enabled = !original;
     radioCanStart = false;
     setup();
     loop();
@@ -69,7 +70,7 @@ void boot() {
     assert(!std::equal(rain.begin(), rain.begin() + 35 * SCREEN_W, panel.begin()));
     loop();
     assert(scenes().active() == &menuScene && scenes().depth() == 1 && panel != rain);
-    assert(M5.Imu.updates == rainFrames + 1 && !M5.Imu.reads);
+    assert(M5.Imu.updates == (original ? 0 : rainFrames + 1) && !M5.Imu.reads);
     assert(!hardwareReads && !fillCount && Serial.sent.empty() && Serial1.sent.empty());
 }
 
@@ -289,6 +290,39 @@ void testSources() {
     cancel();
 }
 
+void testOriginalSources() {
+    const auto menu = panel;
+    press('e');
+    assert(scenes().active() == &sourcesScene);
+    checkTitle("ENTROPY SOURCES", "");
+    checkHint("[ENT] Generate [SPC] Details [`] Menu");
+    checkText(9, 33, "HARDWARE RNG", theme().fgPrimary);
+    checkText(21, 46, "ESP32-S3", theme().accent);
+    checkText(168, 33, "BLUETOOTH", theme().fgPrimary);
+    checkText(174, 46, "ENABLED", theme().accent);
+    checkText(30, 110, "No motion sensor on this model", theme().fgSecondary);
+    const auto skyline = panel;
+    assert(watch(65, both) == 0);
+    press(' ');
+    checkHint("[ENT] Generate [SPC] Skyline [`] Menu");
+    checkText(103, 20, "ESP32-S3 hardware RNG", theme().fgPrimary);
+    checkText(127, 34, "Bluetooth enabled", theme().accent);
+    checkText(91, 48, "No sensor on this model", theme().fgPrimary);
+    checkText(157, 62, "8 x 32 bytes", theme().fgPrimary);
+    checkText(27, 110, "Key bytes drawn only on request", theme().fgSecondary);
+    assert(panel != skyline && watch(65, both) == 0);
+    press(' ');
+    assert(panel == skyline);
+    press(' ');
+    for (char key : {'u', 'p', 'y'}) press(key);
+    press('`');
+    assert(panel == menu && !hardwareReads && !fillCount);
+    assert(!M5.Imu.reads && !M5.Imu.updates && Serial.sent.empty() && Serial1.sent.empty());
+    press('e');
+    assert(panel == skyline);
+    cancel();
+}
+
 void testSourcesGeneration() {
     const auto menu = panel;
     const auto before = fillCount;
@@ -299,6 +333,25 @@ void testSourcesGeneration() {
     assert(scenes().active() == &rngScene && scenes().depth() == 2 && fillCount == before + 7);
     cancel(); // Back on tick eight must go straight to the menu.
     assert(fillCount == before + 7 && panel == menu && scenes().depth() == 1);
+
+    if (M5.type == m5::board_t::board_M5Cardputer) {
+        for (int choice = 0; choice < 3; ++choice) {
+            menuScene.menuList.setSelected(choice);
+            loop();
+            const auto selected = panel;
+            press('e');
+            press(' ');
+            press('`');
+            assert(panel == selected);
+            press('e');
+            if (choice) press(' ');
+            generateKey();
+            checkTitle("OTP", "[,/] 1/2");
+            cancel();
+            assert(scenes().active() == &menuScene && panel == selected);
+        }
+        return;
+    }
 
     // Replay the same hardware bytes and IMU sample on the menu and in Still.
     // The sample must survive leaving Sources and disabling the sensor.
@@ -592,13 +645,13 @@ void testInterface() {
     press('u');
     press('y');
     frames(4);
-    assert(M5.Imu.reads > reads);
+    assert(M5.Imu.enabled ? M5.Imu.reads > reads : M5.Imu.reads == 0);
     M5.Imu.mask = 0;
     assert(fillCount == previous + 8 && fillBytes == next + KeySession::SIZE);
     assert(panel != firstPage && Serial.sent.empty());
-    checkTitle("OTP +IMU", "[,/] 1/2");
+    checkTitle(M5.Imu.enabled ? "OTP +IMU" : "OTP", "[,/] 1/2");
     press(' ');
-    checkTitle("DIGITS +IMU", "1/1");
+    checkTitle(M5.Imu.enabled ? "DIGITS +IMU" : "DIGITS", "1/1");
     press('u');
     press('y');
     frames(20);
@@ -621,7 +674,8 @@ void testInterface() {
     cdc.onPoll = [] { if (!Serial.sent.empty()) cdc.busy = true; };
     press('y');
     frames(2);
-    assert(millis() - before == 4 * FRAME_TIME_MS && M5.Imu.updates == polls + 4);
+    assert(millis() - before == 4 * FRAME_TIME_MS);
+    assert(M5.Imu.updates == polls + (M5.Imu.enabled ? 4 : 0));
     assert(Serial.sent == "--- KEY (OTP) ---\n" && !cdc.detached);
     cdc.onPoll = nullptr;
     cdc.busy = false;
@@ -637,7 +691,7 @@ void testInterface() {
     loop(); // Include a fresh menu sample even if later updates are empty.
     M5.Imu.mask = 0;
     generateKey();
-    checkTitle("OTP +IMU", "[,/] 1/2");
+    checkTitle(M5.Imu.enabled ? "OTP +IMU" : "OTP", "[,/] 1/2");
     press('u');
     cdc.onPoll = [] { if (!Serial.sent.empty()) cdc.busy = true; };
     press('y');
@@ -805,6 +859,55 @@ void testDiceHints() {
     assert(scenes().active() == &menuScene);
 }
 
+// Each scenario has its own process because radio loss halts the application.
+void stopAt(const std::string& stage) {
+    if (stage == "sources") {
+        press('e');
+        press(' ');
+        assert(scenes().active() == &sourcesScene);
+    } else if (stage.starts_with("coin") || stage.starts_with("dice")) {
+        const bool coin = stage.starts_with("coin");
+        menuScene.menuList.setSelected(coin ? 1 : 2);
+        press('\n');
+        frames(10);
+        assert(coin ? scenes().active() == &coinScene : scenes().active() == &diceScene);
+        if (stage.ends_with("-animation")) {
+            press('\n');
+            assert(hardwareReads);
+        }
+    } else {
+        generateKey();
+        if (stage.starts_with("usb")) {
+            press('u');
+            checkTitle("USB EXPORT", "256 B");
+            if (stage == "usb-stream") {
+                press('y');
+                assert(!Serial.sent.empty() && Serial.sent.find("raw hex") == std::string::npos);
+            }
+        } else if (stage.starts_with("printer")) {
+            press('p');
+            checkTitle("GROVE PRINT", "TTL 8N1");
+            if (stage == "printer-stream") {
+                press('y');
+                frames(12);
+                assert(Serial1 && Serial1.sent.find("00-49") != std::string::npos);
+            }
+        } else assert(stage == "result");
+    }
+    const auto usb = Serial.sent, printed = Serial1.sent;
+    const auto fills = fillCount;
+    const auto reads = hardwareReads;
+    radioRunning = false;
+    press('\n');
+    press('y');
+    frames(10);
+    assert(!running && scenes().empty() && !Serial1);
+    assert(M5Cardputer.Display.message == "RNG radio stopped");
+    assert(std::all_of(panel.begin(), panel.end(), [](auto b) { return b == 0; }));
+    assert(fillCount == fills && hardwareReads == reads);
+    assert(Serial.sent == usb && Serial1.sent == printed);
+}
+
 void testRadioLoss() {
     menuScene.menuList.setSelected(0);
     const auto previous = fillCount;
@@ -835,14 +938,22 @@ void pushRegion(int16_t x, int16_t y, uint16_t w, uint16_t h, const uint16_t* da
 }
 }
 
-int main() {
-    boot();
-    testSources();
+int main(int argc, char** argv) {
+    const bool original = argc > 1 && std::string(argv[1]) == "original";
+    boot(original);
+    if (argc == 3) {
+        stopAt(argv[2]);
+        return 0;
+    }
+    if (original) testOriginalSources();
+    else testSources();
     testInterface();
     testSourcesGeneration();
     testPrint();
     testCoin();
     testDiceHints();
     testRadioLoss();
-    std::puts("Firmware integration checks passed");
+    if (original) assert(!M5.Imu.reads && !M5.Imu.updates);
+    std::puts(original ? "Cardputer and v1.1 integration passed" : "ADV integration passed");
+    return 0;
 }

@@ -4,8 +4,11 @@ Run the following from the project root with Python 3.11 and Clang with C++20.
     pio run -e cardputer-adv
     python3 tools/test_host.py
     python3 -m unittest discover -s test -p 'test_*.py' -v
+    python3 test/extended/check_host.py
     python3 tools/verify_firmware.py --slot-size 0xc0000
     python3 tools/verify_firmware.py --slot-size 0xc0000 bin/cardputer-adv
+    python3 tools/package_preview.py --skip-build
+    python3 tools/package_preview.py --verify release/universal-preview
 
 The seven C++ host suites use AddressSanitizer and UndefinedBehaviorSanitizer.
 They compile the project's sources with synthetic peripherals in host/stubs
@@ -16,7 +19,8 @@ Set CXX to choose a different compatible compiler. No board is required.
                  Checks the eight hardware fills, independent accelerometer and
                  gyroscope reports, SHA-256 fingerprint and a known HMAC result,
                  generation while still or without a sensor, stale data, partial
-                 result wiping and controller loss before and during a draw.
+                 result wiping and controller loss before and during each
+                 of eight draws with and without a sensor.
   key_view.cpp   Reassembles every page and checks USB output for all byte values.
   pad_printer.cpp
                  Checks Grove TX on GPIO1, test slips, both complete pad formats,
@@ -41,7 +45,12 @@ Set CXX to choose a different compatible compiler. No board is required.
                  bounds and cadence, quiet and still modes, single polling,
                  sensor-value-independent pixels, and both hex pages after
                  replaying identical inputs through the two generation paths.
-  keyboard.cpp   Runs the pinned ADV keyboard reader with a simulated TCA8418.
+                 Boots the original and ADV separately. Tests skyline and
+                 details pixels and hints, zero settled redraws on originals,
+                 unsupported board rejection and radio loss in ten scenes or
+                 transfer states per family. Checks that writes stop on loss.
+  keyboard.cpp   Runs both pinned keyboard readers with a simulated GPIO
+                 matrix on original/v1.1 and a TCA8418 FIFO on the ADV.
                  One driver error is expected during the missing-device test.
                  Checks held Enter to skip startup, modifiers, one-key Back,
                  both orders of Fn and backtick,
@@ -58,7 +67,11 @@ size is supplied. The verifier checks both ESP32-S3 images, the complete
 partition table and the source digest embedded at build
 time. A positional directory also requires the OTA initializer, manifest and
 SHA256SUMS. Use --raw-build DIR only for unpackaged builds. Build timestamps
-and paths can change binary hashes between builds.
+and paths can change binary hashes between builds. Preview tests compare the
+Launcher and ZIP images and reject benchmark firmware and stale metadata.
+
+test_compare_adv.py exercises tools/compare_adv.py with synthetic runs. For
+the physical v0.8 comparison required before stable, see adv_benchmark/README.md.
 
 test_compare.py checks that the extended verifier rejects an empty fixture
 stream even when Python runs with optimization enabled.
@@ -67,21 +80,22 @@ The deterministic fixtures in host/stubs/esp_random.h and host/stubs/imu.h
 test software behavior only. They cannot assess entropy, sensor health, timing,
 battery use or delivery to a USB host or printer. See the hardware checklist in README.md.
 
-Optional extended checks
+Extended checks
 
     python3.11 -B test/extended/check_host.py
 
 Run after PlatformIO has installed all pinned dependencies. These tests exercise
 the actual BMI270 driver on a simulated I2C bus, compare 4,096 deterministic
-sessions with an independent reference, simulate 1,000 rounds with the ADV
+sessions (1,024 without motion hardware) with an independent reference,
+simulate 1,000 rounds with the ADV
 keyboard driver and check USB cancellation and retry timing. Game checks cover
 all 160 single-die faces, independent retries for paired dice, the 2d100 maximum,
 both celebrations, all six best-of-three outcomes and rematches. They compare
 the score, winner, totals and dice breakdown against expected display pixels.
 The pinned M5Unified headers may print an MPU6886 override warning in this test.
 
-For an attached ADV, close other serial monitors and use a trusted local machine
+For an attached Cardputer, close other serial monitors and use a trusted local machine
 with pyserial installed. Run python3.11 -B tools/check_device.py --port PORT
-with the ADV's serial device name. Follow the prompts using fresh disposable
+with the board's serial device name. Follow the prompts using fresh disposable
 data. The checker reads confirmed exports, checks their internal consistency
 and prints aggregate counts without saving results.

@@ -35,6 +35,7 @@ with TemporaryDirectory(prefix='adv-extra-') as tmp:
     flags.append('-funsigned-char')
     reader = LIB / 'M5Cardputer/src'
     drivers = [reader / (unit + '.cpp') for unit in ('M5Cardputer','utility/Keyboard/Keyboard',
+               'utility/Keyboard/KeyboardReader/IOMatrix',
                'utility/Keyboard/KeyboardReader/TCA8418','utility/Adafruit_TCA8418/Adafruit_TCA8418')]
     extras = [reader,Path("test/host/keyboard_stubs")]
     objects = []

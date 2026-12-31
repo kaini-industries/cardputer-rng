@@ -1,14 +1,10 @@
 // Integrated simulated gameplay with the pinned keyboard reader. See check_host.py.
 #include "main.cpp"
 #include <esp_random.h>
-#include <utility/Keyboard/KeyboardReader/IOMatrix.h>
 #include <array>
 #include <cassert>
 #include <cstdio>
 #include <algorithm>
-
-void IOMatrixKeyboardReader::begin() {}
-void IOMatrixKeyboardReader::update() {}
 
 using Screen = std::array<uint16_t, SCREEN_W * SCREEN_H>;
 static Screen panel, initialMenu[3], dieList[7], coinBlank;

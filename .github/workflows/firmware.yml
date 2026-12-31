@@ -1,4 +1,4 @@
-name: Cardputer ADV firmware
+name: Universal Cardputer firmware
 
 on: [push, pull_request]
 
@@ -42,18 +42,19 @@ jobs:
           python-version: "3.11"
       - run: python -m pip install platformio==6.1.18
       - run: pio run -e cardputer-adv
-      - name: Stage firmware and verify both images fit a 768 KiB Launcher slot
+      - name: Exercise extended host checks with the pinned board libraries
+        run: python test/extended/check_host.py
+      - name: Check the committed package and build the universal preview
         id: package
         run: |
-          package_dir=$(mktemp -d "$RUNNER_TEMP/cardputer-adv.XXXXXXXX")
-          python tools/verify_firmware.py --package "$package_dir"
-          python tools/verify_firmware.py --slot-size 0xc0000 "$package_dir"
           python tools/verify_firmware.py --slot-size 0xc0000 bin/cardputer-adv
-          cp LICENSE THIRD_PARTY.md "$package_dir/"
-          printf '%s\n' "$GITHUB_SHA" > "$package_dir/REVISION"
+          package_dir=$(mktemp -d "$RUNNER_TEMP/cardputer-universal.XXXXXXXX")
+          python tools/package_preview.py --skip-build --output "$package_dir"
+          python tools/package_preview.py --verify "$package_dir"
+          test "$(cat "$package_dir/REVISION")" = "$GITHUB_SHA"
           printf 'path=%s\n' "$package_dir" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
         with:
-          name: cardputer-adv-${{ github.sha }}
+          name: cardputer-rng-universal-preview-${{ github.sha }}
           path: ${{ steps.package.outputs.path }}
           if-no-files-found: error

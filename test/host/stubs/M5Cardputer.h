@@ -6,7 +6,7 @@
 #include <vector>
 
 namespace m5 {
-enum class board_t { board_M5Cardputer, board_M5CardputerADV };
+enum class board_t { board_unknown, board_M5Cardputer, board_M5CardputerADV };
 }
 inline struct Board {
     m5::IMU_Class Imu;

@@ -4,7 +4,7 @@
 #include <driver/uart.h>
 
 namespace {
-// ADV HY2.0-4P, white wire. Leave the printer's TX and Grove 5V disconnected.
+// Cardputer HY2.0-4P, white wire. Leave the printer's TX and Grove 5V disconnected.
 constexpr gpio_num_t GROVE_TX = GPIO_NUM_1;
 constexpr uint32_t LINE_MS = 90;
 constexpr uint32_t FEED_MS = 500;
