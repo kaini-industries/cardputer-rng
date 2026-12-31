@@ -4,15 +4,17 @@
 
 Generate a 256-byte random key on an [M5Stack Cardputer ADV](https://docs.m5stack.com/en/core/Cardputer-Adv) and print one or two matching pads over the Grove port. Choose **00–49** or **1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ**. Key generation, coin flips and dice work on battery without a printer or network connection.
 
-[v0.8.1-preview.1 Launcher BIN](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.8.1-preview.1/Cardputer-RNG-ADV-v0.8.1-preview.1.bin) · [v0.8.1-preview.1 standalone ZIP](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.8.1-preview.1/cardputer-adv-v0.8.1-preview.1-firmware.zip) · [Release notes](https://github.com/kaini-industries/cardputer-rng/releases/tag/v0.8.1-preview.1) · [Install](#install) · [Grove wiring and printing](#print-a-pad-over-grove) · [Controls](#controls) · [Build and test](#build-and-test)
+[v0.8.1-preview.2 Launcher BIN](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.8.1-preview.2/Cardputer-RNG-ADV-v0.8.1-preview.2.bin) · [v0.8.1-preview.2 standalone ZIP](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.8.1-preview.2/cardputer-adv-v0.8.1-preview.2-firmware.zip) · [Release notes](https://github.com/kaini-industries/cardputer-rng/releases/tag/v0.8.1-preview.2) · [Install](#install) · [Grove wiring and printing](#print-a-pad-over-grove) · [Controls](#controls) · [Build and test](#build-and-test)
 
-## ADV maintenance preview v0.8.1-preview.1
+## ADV maintenance preview v0.8.1-preview.2
 
 This ADV-only prerelease is for testing with disposable results. [v0.8](https://github.com/kaini-industries/cardputer-rng/releases/tag/v0.8) remains the stable release.
 
 - On a result screen, press and release **Enter** alone to replace the result. Overlapping it with **P** or **U** preserves the result and remaining print allowance.
-- Startup checks that the keyboard can interrupt the processor and clears old events after a restart. G0 blocks queued selections until the reader consumes them.
-- The keyboard reader retries a failed event or status transfer once. If it still cannot service the keyboard during use or detects a queue overflow, the app stops before the next output step, clears the result and displays **Keyboard read failed**. Restart before continuing. Already submitted bytes cannot be recalled.
+- Startup drains old keyboard events and checks the interrupt setup. It allows a short burst of presses or releases during the check. If the keyboard never settles, restart with the keys released.
+- **G0** takes priority over queued navigation, including a delayed backtick. Release the controls before making a fresh selection.
+- USB and printing pause while the keyboard has events waiting. This gives **N** and **Back** time to stop output. Bytes already submitted cannot be recalled.
+- During use, a failed event read can mean the keyboard already removed a press. The app clears the result, cancels output and displays **Keyboard read failed**. Restart before continuing. A status or event-count read can retry once. A persistent error or overflow also stops the app. Keyboard fault messages stay off the USB export stream.
 
 ## Night Relay in v0.8
 
@@ -47,17 +49,17 @@ Printing has been tested in simulation only. Before connecting a printer, [check
 > [!WARNING]
 > **Upgrading from v0.1 or v0.2?** Leave the expansion bus disconnected. The old transistor circuit can exceed the [ESP32-S3 GPIO voltage limit](https://docs.espressif.com/projects/esp-faq/en/latest/hardware-related/hardware-design.html#what-is-the-voltage-tolerance-of-gpios-of-esp-chips). Power off the board and unplug USB before removing any old wiring.
 
-This build targets the **Cardputer ADV only**. Back up anything you want to keep on the board before changing firmware. The old CoreS3 build used a different partition layout. [SHA-256 checksums](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.8.1-preview.1/SHA256SUMS) cover the v0.8.1-preview.1 BIN and ZIP.
+This build targets the **Cardputer ADV only**. Back up anything you want to keep on the board before changing firmware. The old CoreS3 build used a different partition layout. [SHA-256 checksums](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.8.1-preview.2/SHA256SUMS) cover the v0.8.1-preview.2 BIN and ZIP.
 
 ### Keep bmorcelli Launcher
 
-Copy [`Cardputer-RNG-ADV-v0.8.1-preview.1.bin`](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.8.1-preview.1/Cardputer-RNG-ADV-v0.8.1-preview.1.bin) to your SD card. Install it from [Launcher](https://github.com/bmorcelli/Launcher) and leave **Boot to Launcher** enabled. The app runs from internal flash once installed. The standalone flash and PlatformIO upload instructions below replace Launcher.
+Copy [`Cardputer-RNG-ADV-v0.8.1-preview.2.bin`](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.8.1-preview.2/Cardputer-RNG-ADV-v0.8.1-preview.2.bin) to your SD card. Install it from [Launcher](https://github.com/bmorcelli/Launcher) and leave **Boot to Launcher** enabled. The app runs from internal flash once installed. The standalone flash and PlatformIO upload instructions below replace Launcher.
 
-The Launcher BIN matches [`firmware.bin`](bin/cardputer-adv/firmware.bin) in the v0.8.1-preview.1 checkout. It uses **754,272 bytes**, leaving **32,160 bytes free** in a 768 KiB slot. Slot sizes depend on your installed apps. Check the image with `python3 tools/verify_firmware.py --slot-size 0xc0000 bin/cardputer-adv` from the project root. Substitute your slot size in bytes if it differs.
+The Launcher BIN matches [`firmware.bin`](bin/cardputer-adv/firmware.bin) in the v0.8.1-preview.2 checkout. It uses **754,352 bytes**, leaving **32,080 bytes free** in a 768 KiB slot. Slot sizes depend on your installed apps. Check the image with `python3 tools/verify_firmware.py --slot-size 0xc0000 bin/cardputer-adv` from the project root. Substitute your slot size in bytes if it differs.
 
 ### Standalone installation
 
-1. Extract the [v0.8.1-preview.1 standalone ZIP](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.8.1-preview.1/cardputer-adv-v0.8.1-preview.1-firmware.zip) and open the extracted folder in a terminal, or use [`bin/cardputer-adv/`](bin/cardputer-adv/) in the v0.8.1-preview.1 checkout. Keep the four images, manifest and checksums from the same build together.
+1. Extract the [v0.8.1-preview.2 standalone ZIP](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.8.1-preview.2/cardputer-adv-v0.8.1-preview.2-firmware.zip) and open the extracted folder in a terminal, or use [`bin/cardputer-adv/`](bin/cardputer-adv/) in the v0.8.1-preview.2 checkout. Keep the four images, manifest and checksums from the same build together.
 2. Connect the ADV with a USB data cable. If it doesn't enter [download mode](https://docs.m5stack.com/en/core/Cardputer-Adv#download-mode), switch it off, hold **G0** while connecting USB, then release G0 once it powers up.
 3. With [esptool 5](https://docs.espressif.com/projects/esptool/en/latest/esp32s3/esptool/basic-commands.html) installed, replace `PORT` with the ADV's serial port and flash the matching image set.
 
@@ -212,7 +214,7 @@ After changing firmware sources, rebuild with PlatformIO. Run `python tools/veri
 
 A temporary v0.8 Night Relay test build passed [61 checks on a USB-powered ADV](docs/entropy-sources.md#verification) using the onboard sensors, display and simulated key presses.
 
-The [automated tests](test/README) include nine C++ host suites and Python checks for firmware packaging and the extended verifier. The printer tests check both pad formats, matching copies, the two-copy limit, cancellation, simulated UART failures and keyboard confirmation. To repeat the optional extended checks after building, run `python test/extended/check_host.py`. They covered 1,000 simulated play sessions, 28,027 screen comparisons, 4,096 key generations against an independent reference, and USB interruption and retry. The game tests use deliberately balanced inputs.
+The [automated tests](test/README) include eleven C++ host suites and Python checks for firmware packaging and the extended verifier. The printer tests check both pad formats, matching copies, the two-copy limit, cancellation, simulated UART failures and keyboard confirmation. To repeat the optional extended checks after building, run `python test/extended/check_host.py`. They covered 1,000 simulated play sessions, 28,027 screen comparisons, 4,096 key generations against an independent reference, and USB interruption and retry. The game tests use deliberately balanced inputs.
 
 The v0.5 simulations check all six ways to finish a best-of-three match, rematches, both celebrations, and pairs at every die size up to `100 + 100`. They also exercise the ADV keyboard driver with simulated key presses. These new game modes still need a physical playtest.
 

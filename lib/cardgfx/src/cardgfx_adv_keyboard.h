@@ -15,8 +15,6 @@ namespace CardGFX::HAL {
 class AdvKeyboardReader final : public KeyboardReader {
     static constexpr uint8_t IRQ = 11;
     static constexpr int FIFO_DEPTH = 10;
-    // Static storage keeps the ISR independent of reader replacement.
-    static inline std::atomic<uint32_t> pending{0};
 
     static void IRAM_ATTR wake(void* context) {
         // Pass the DRAM flag through the ISR argument, avoiding a flash literal.
@@ -36,19 +34,24 @@ class AdvKeyboardReader final : public KeyboardReader {
     }
 
     static bool drain() {
-        // Bound startup and verify the count independently of the data read.
-        uint8_t event, count;
-        for (int i = 0; i <= FIFO_DEPTH; ++i) {
+        // A key can arrive between an empty read and the count check. Allow
+        // a second full FIFO plus both empty reads, but bound continuous input.
+        // Retrying event reads is safe here because we discard every byte.
+        for (int i = 0; i < 2 * (FIFO_DEPTH + 1); ++i) {
+            uint8_t event, count;
             if (!read(TCA8418_REG_KEY_EVENT_A, event)) return false;
-            if (!event) break;
+            if (event) continue;
+            if (!read(TCA8418_REG_KEY_LCK_EC, count)) return false;
+            if (count & 0x0f) continue;
+
+            uint8_t ignored;
+            return read(TCA8418_REG_GPIO_INT_STAT_1, ignored) &&
+                   read(TCA8418_REG_GPIO_INT_STAT_2, ignored) &&
+                   read(TCA8418_REG_GPIO_INT_STAT_3, ignored) &&
+                   write(TCA8418_REG_INT_STAT, TCA8418_REG_STAT_K_INT | TCA8418_REG_STAT_GPI_INT |
+                                               TCA8418_REG_STAT_OVR_FLOW_INT);
         }
-        if (event || !read(TCA8418_REG_KEY_LCK_EC, count) || (count & 0x0f)) return false;
-        uint8_t ignored;
-        return read(TCA8418_REG_GPIO_INT_STAT_1, ignored) &&
-               read(TCA8418_REG_GPIO_INT_STAT_2, ignored) &&
-               read(TCA8418_REG_GPIO_INT_STAT_3, ignored) &&
-               write(TCA8418_REG_INT_STAT, TCA8418_REG_STAT_K_INT | TCA8418_REG_STAT_GPI_INT |
-                                           TCA8418_REG_STAT_OVR_FLOW_INT);
+        return false;
     }
 
 public:
@@ -62,32 +65,35 @@ public:
         Adafruit_TCA8418 controller;
         if (!controller.begin() || !controller.matrix(7, 8) || !drain()) return;
         pinMode(IRQ, INPUT);
-        attachInterruptArg(digitalPinToInterrupt(IRQ), wake, &pending, CHANGE);
+        attachInterruptArg(digitalPinToInterrupt(IRQ), wake, &detail::keyboardWake, CHANGE);
         controller.enableInterrupts();
         // Check for a key that arrived between the drain and IRQ enable.
-        pending.store(1, std::memory_order_relaxed);
+        detail::keyboardWake.store(1, std::memory_order_relaxed);
         detail::adv.installed = true;
     }
 
     void update() override {
         auto& state = detail::adv;
         state.consumed = false;
-        if (state.failed || !pending.load(std::memory_order_relaxed)) return;
+        if (state.failed || !keyboardPending()) return;
 
         // One event per frame. Clear the wake flag before sampling status.
         // A new edge during that read must remain pending for the next poll.
+        // A failed read may have popped a key before the bus reported an
+        // error. Retrying could hide a stop press or confirm a pending Y.
+        // Only the startup drain may discard such events.
         uint8_t event, status;
-        if (!read(TCA8418_REG_KEY_EVENT_A, event) ||
+        if (!M5Cardputer.In_I2C.readRegister(0x34, TCA8418_REG_KEY_EVENT_A, &event, 1, 400000) ||
             !write(TCA8418_REG_INT_STAT, TCA8418_REG_STAT_K_INT)) {
             state.failed = true;
             return;
         }
-        pending.store(0, std::memory_order_relaxed);
+        detail::keyboardWake.store(0, std::memory_order_relaxed);
         if (!read(TCA8418_REG_INT_STAT, status) || (status & TCA8418_REG_STAT_OVR_FLOW_INT)) {
             state.failed = true;
             return;
         }
-        if (status & TCA8418_REG_STAT_K_INT) pending.store(1, std::memory_order_relaxed);
+        if (status & TCA8418_REG_STAT_K_INT) detail::keyboardWake.store(1, std::memory_order_relaxed);
         if (!event) return;
         state.consumed = true;
 

@@ -1,5 +1,6 @@
 // Exercise the production transport against disposable CDC FIFO contents.
 #include "usb_export.h"
+#include <cardgfx_hal.h>
 #include <tusb.h>
 #include <device/dcd.h>
 #include <cassert>
@@ -249,6 +250,46 @@ void testBlocked() {
     }
 }
 
+void testKeyboardPause() {
+    using CardGFX::HAL::detail::keyboardWake;
+    reset();
+    UsbExport port;
+    assert(port.request());
+    finish(port);
+    const auto expected = Serial.sent;
+
+    // A pending event at claim or after a packet must pause without
+    // advancing the cursor or leaving the endpoint claimed.
+    for (bool duringClaim : {true, false}) {
+        reset();
+        assert(port.request());
+        if (duringClaim) cdc.onClaim = [] { keyboardWake.store(1); };
+        else cdc.onSubmit = [] { keyboardWake.store(1); };
+        assert(port.send(data, length) == Result::Sending && !cdc.claimed);
+        assert(Serial.flushes == (duringClaim ? 0u : 1u));
+        cdc.onClaim = cdc.onSubmit = nullptr;
+        delay(330);
+        assert(port.send(data, length) == Result::Sending && !cdc.claimed);
+        assert(Serial.flushes == (duringClaim ? 0u : 1u));
+        keyboardWake.store(0);
+        finish(port);
+        assert(Serial.sent == expected);
+    }
+
+    // Pending input cannot prolong the export deadline or mask a reset.
+    for (bool disconnect : {true, false}) {
+        reset();
+        assert(port.request());
+        keyboardWake.store(1);
+        assert(port.send(data, length) == Result::Sending);
+        if (disconnect) tud_event_hook_cb(0, DCD_EVENT_BUS_RESET, true);
+        else delay(10000);
+        assert(port.send(data, length) == Result::Failed && !port);
+        keyboardWake.store(0);
+        assert(Serial.sent.empty() && !cdc.claimed);
+    }
+}
+
 void testOverallDeadline() {
     reset();
     UsbExport port;
@@ -274,6 +315,7 @@ int main() {
     testLostLineEnding();
     testSlowReader();
     testBlocked();
+    testKeyboardPause();
     testOverallDeadline();
     std::puts("USB export checks passed");
 }

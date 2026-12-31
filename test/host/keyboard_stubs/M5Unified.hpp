@@ -14,9 +14,12 @@ struct I2C_Class {
     unsigned accesses = 0;
     int failedWrite = -1;
     int failedRead = -1;
+    bool failAfterEvent = false;
+    unsigned eventReads = 0;
     bool persistentReadFailure = false;
     unsigned readFailures = 0, writeFailures = 0;
     void (*afterStatusRead)() = nullptr;
+    void (*afterEventRead)(uint8_t) = nullptr;
     bool overflow = false;
     bool failNextCount = false;
     bool emptyNextEvent = false;
@@ -46,8 +49,9 @@ struct I2C_Class {
             ++cfgReads;
         }
         if (!respond || addr != 0x34 || length != 1) return false;
+        if (reg == TCA8418_REG_KEY_EVENT_A) ++eventReads;
         if (reg == failedRead) {
-            // A failed bus transaction must not dequeue the next event.
+            // Early failure leaves the event in the FIFO.
             ++readFailures;
             if (!persistentReadFailure) failedRead = -1;
             return false;
@@ -74,9 +78,17 @@ struct I2C_Class {
             }
             *result = fifo.front();
             fifo.pop_front();
+            if (failAfterEvent) {
+                // The peripheral advanced the FIFO and supplied the byte
+                // before the bus reported a transaction completion error.
+                failAfterEvent = false;
+                ++readFailures;
+                return false;
+            }
         } else {
             *result = registers[reg];
         }
+        if (reg == TCA8418_REG_KEY_EVENT_A && afterEventRead) afterEventRead(*result);
         return true;
     }
 };
@@ -88,8 +100,7 @@ struct I2C_Device {
     }
     uint8_t readRegister8(uint8_t reg) {
         uint8_t value = 0;
-        bus->readRegister(addr, reg, &value, 1, freq);
-        return value;
+        return bus->readRegister(addr, reg, &value, 1, freq) ? value : 0;
     }
     uint8_t addr;
     uint32_t freq;

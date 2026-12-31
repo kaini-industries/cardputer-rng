@@ -16,7 +16,8 @@ inline struct SerialMock {
     void flush() { ++flushes; }
     std::string sent;
     operator bool() const { return connected; }
-    void println(const char*) {}  // Boot diagnostics
+    unsigned diagnostics = 0;
+    void println(const char*) { ++diagnostics; }
     size_t write(const uint8_t* data, size_t size) {
         if (failNextWrite) {
             failNextWrite = false;

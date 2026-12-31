@@ -39,7 +39,9 @@ void stopWithError(const char* message) {
         display.setCursor(4, 52);
         display.println(message);
     }
-    Serial.println(message);
+    // A keyboard fault may interrupt a partial USB row. Keep this
+    // diagnostic on the display, off the export stream.
+    if (!CardGFX::HAL::keyboardFailed()) Serial.println(message);
 }
 } // namespace
 

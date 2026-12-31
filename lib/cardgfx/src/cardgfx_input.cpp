@@ -57,12 +57,17 @@ void InputManager::poll() {
 #ifdef TCA8418_REG_CFG
     // The ADV reader consumes one FIFO event per update. Snapshot the remaining
     // count while G0 is down so new events after release are accepted immediately.
-    // If the read fails, keep selections blocked and retry on the next frame.
+    // Reading the count cannot pop a key. Retry now so the next selection
+    // on the release frame cannot be mistaken for an old one.
     m_queuedAtG0 = m_pendingAtG0 != 0;
-    if ((g0 || m_pendingAtG0 == UINT8_MAX) && M5.getBoard() == m5::board_t::board_M5CardputerADV) {
+    if (g0 && M5.getBoard() == m5::board_t::board_M5CardputerADV) {
         uint8_t count;
-        m_pendingAtG0 = readKeyboardRegister(TCA8418_REG_KEY_LCK_EC, count)
-                            ? count & 0x0f : UINT8_MAX;
+        if ((!readKeyboardRegister(TCA8418_REG_KEY_LCK_EC, count) &&
+             !readKeyboardRegister(TCA8418_REG_KEY_LCK_EC, count)) || (count & 0x0f) > 10) {
+            HAL::detail::adv.failed = true;
+            return;
+        }
+        m_pendingAtG0 = count & 0x0f;
     } else if (m_pendingAtG0 && HAL::detail::adv.consumed) {
         // Only a dequeued event advances the guard against pre-G0 input.
         --m_pendingAtG0;
@@ -127,9 +132,15 @@ void InputManager::poll() {
     const uint32_t now = millis();
     // All Escape sources share one bit. Prioritize cancellation over other
     // keys pressed in this frame, including Enter and export confirmation.
-    if (isKeyPressed(Key::ESCAPE)) {
+    if (isKeyPressed(Key::ESCAPE) && (g0 || !m_queuedAtG0)) {
         pushEvent({EventType::KeyDown, Key::ESCAPE, 0, modifiers});
         cancelRepeat();
+    }
+    // Track the physical state through the last pre-G0 event, but never
+    // dispatch its navigation, a second Back, or a repeat into the new scene.
+    if (g0 || m_queuedAtG0) {
+        cancelRepeat();
+        return;
     }
     for (uint16_t i = 1; i < KEY_COUNT; ++i) {
         const auto key = (uint8_t)i;

@@ -1,4 +1,5 @@
 #include "pad_printer.h"
+#include <cardgfx_hal.h>
 #include <Arduino.h>
 #include <driver/gpio.h>
 #include <driver/uart.h>
@@ -115,6 +116,8 @@ PadPrinter::Result PadPrinter::tick(const KeySession& session) {
         cancel();
         return Result::Failed;
     }
+    // Do not commit a row or start the next copy ahead of a queued stop.
+    if (CardGFX::HAL::keyboardPending()) return Result::Sending;
     if (part == Part::Feed) {
         if (!--pending) {
             cancel();

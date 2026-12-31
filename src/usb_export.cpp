@@ -1,4 +1,5 @@
 #include "usb_export.h"
+#include <cardgfx_hal.h>
 #include <Arduino.h>
 #include <atomic>
 #include <cstring>
@@ -124,10 +125,19 @@ UsbExport::Result UsbExport::send(const uint8_t* data, size_t length) {
             active = false;
             return Result::Complete;
         }
+        // A stop request may be behind an earlier switch event. Recheck
+        // between packets, keeping disconnect and timeout handling active.
+        if (ready && CardGFX::HAL::keyboardPending()) return Result::Sending;
         // A completion may still own the claim even when busy has cleared.
         // Never advance the formatter until we own the endpoint.
         if (!ready || !usbd_edpt_claim(BOARD_TUD_RHPORT, DATA_IN)) {
             if (uint32_t(now - lastWrite) >= PACKET_TIMEOUT_MS) break;
+            return Result::Sending;
+        }
+
+        // An interrupt can also arrive while claiming the endpoint.
+        if (CardGFX::HAL::keyboardPending()) {
+            usbd_edpt_release(BOARD_TUD_RHPORT, DATA_IN);
             return Result::Sending;
         }
 

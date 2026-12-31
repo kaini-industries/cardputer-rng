@@ -37,6 +37,21 @@ void halted(string_view error) {
     const auto accesses = bus.accesses;
     frames(10);
     assert(!running && bus.accesses == accesses);
+    if (error == "Keyboard read failed") assert(!Serial.diagnostics);
+}
+
+// A destructive read can fail before or after the device advances its
+// queue. Neither outcome permits dispatching a byte or reading a second one.
+void failNextEvent(string_view mode) {
+    assert(!bus.fifo.empty() && (mode == "early" || mode == "late"));
+    const auto reads = bus.eventReads;
+    const auto queued = bus.fifo.size();
+    if (mode == "late") bus.failAfterEvent = true;
+    else fault(TCA8418_REG_KEY_EVENT_A, "retry");
+    loop();
+    halted("Keyboard read failed");
+    assert(bus.eventReads == reads + 1 && !bus.failAfterEvent);
+    assert(bus.fifo.size() == queued - (mode == "late"));
 }
 
 void testKeys() {
@@ -86,15 +101,28 @@ void testStatus(string_view mode) {
     assert(scenes().active() == &menuScene && bus.fifo.empty());
 }
 
-void testG0(string_view mode) {
+void testG0(string_view check, string_view mode) {
     enqueue({e});
     loop();
     assert(scenes().active() == &sourcesScene);
     enqueue({-e, enter});
+    const bool both = check == "g0down" || check == "g0up";
+    if (both) enqueue({-enter});
+    if (check == "g0count") fault(TCA8418_REG_KEY_LCK_EC, mode);
     M5Cardputer.BtnA.pressed = true;
     loop();
-    assert(scenes().active() == &menuScene && bus.fifo.size() == 1);
     M5Cardputer.BtnA.pressed = false;
+    if (check == "g0count") return halted("Keyboard read failed");
+    assert(scenes().active() == &menuScene && bus.fifo.size() == (both ? 2u : 1u));
+    if (both) {
+        // Lose either half of the pre-G0 tap. The reader must halt rather
+        // than leave a stale key held or a phantom pending-event count.
+        if (check == "g0up") {
+            loop();
+            assert(scenes().active() == &menuScene && bus.fifo.size() == 1);
+        }
+        return failNextEvent(mode);
+    }
     if (mode == "empty") {
         // One empty poll with status still asserted must not consume the
         // guard for the actual Enter on the following frame.
@@ -105,7 +133,7 @@ void testG0(string_view mode) {
         fault(TCA8418_REG_KEY_EVENT_A, mode);
     }
     loop();
-    if (mode == "stuck") return halted("Keyboard read failed");
+    if (mode == "retry" || mode == "stuck") return halted("Keyboard read failed");
     assert(bus.fifo.empty() && input().isKeyDown(Key::ENTER));
     enqueue({-enter});
     frames(10);
@@ -121,6 +149,35 @@ void testOutput(bool serial, string_view mode, string_view stop) {
     frames(10);
     assert(fillCount == 8 && scenes().active() == &rngScene);
     const int request = serial ? usb : print;
+    if (mode == "early" || mode == "late") {
+        if (stop == "replace") {
+            // Enter held, then U or P overlaps before Enter is released.
+            enqueue({enter});
+            loop();
+            assert(input().isKeyDown(Key::ENTER));
+            enqueue({request, -request, -enter});
+        } else if (stop == "prompt" || stop == "release") {
+            // Stop during a held Y, or lose the confirmation release itself.
+            enqueue({request, -request, yes});
+            frames(3);
+            assert(input().isKeyDown('y'));
+            if (stop == "prompt") enqueue({n, -n, -yes});
+            else enqueue({-yes});
+        } else {
+            assert(stop == "n" || stop == "back");
+            enqueue({request, -request, yes, -yes});
+            frames(serial ? 7 : 21);
+            assert(serial ? !Serial.sent.empty() : (!Serial1.sent.empty() && Serial1.active));
+            const int key = stop == "n" ? n : back;
+            enqueue({key, -key});
+        }
+        if (stop != "n" && stop != "back") assert(Serial.sent.empty() && Serial1.sent.empty());
+        const auto usbBytes = Serial.sent.size(), printBytes = Serial1.sent.size();
+        failNextEvent(mode);
+        assert(fillCount == 8 && !Serial1.active);
+        assert(Serial.sent.size() == usbBytes && Serial1.sent.size() == printBytes);
+        return;
+    }
     enqueue({request, -request, yes, -yes});
     frames(serial ? 5 : 19);
     auto& stream = serial ? Serial.sent : Serial1.sent;
@@ -191,7 +248,8 @@ int main(int argc, char** argv) {
         frames(65);
         assert(bus.accesses == accesses);
         if (startup || check == "status") testStatus(startup ? "clean" : mode);
-        else if (check == "g0") testG0(mode);
+        else if (check == "g0" || check == "g0up" || check == "g0down" || check == "g0count")
+            testG0(check, mode);
         else if (check == "keys") testKeys();
         else {
             assert(argc == 5 && (check == "usb" || check == "printer"));
@@ -199,8 +257,10 @@ int main(int argc, char** argv) {
         }
     }
     if (bus.failedWrite >= 0) assert(bus.writeFailures == 2);
-    else if (mode == "stuck" && !bus.overflow) assert(bus.readFailures == 2);
-    else assert(bus.readFailures == (mode == "retry" ? 1u : 0u));
+    else if (mode == "stuck" && !bus.overflow)
+        assert(bus.readFailures == (!startup && bus.failedRead == TCA8418_REG_KEY_EVENT_A ? 1u : 2u));
+    else if (mode == "retry" || mode == "early" || mode == "late") assert(bus.readFailures == 1);
+    else assert(!bus.readFailures);
     if (check != "usb") assert(Serial.sent.empty());
     if (check != "printer") assert(Serial1.sent.empty());
     if (argc == 4) assert(!fillCount);

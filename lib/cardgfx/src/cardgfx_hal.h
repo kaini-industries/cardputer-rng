@@ -3,6 +3,7 @@
 
 #include "cardgfx_config.h"
 #include <cstdint>
+#include <atomic>
 
 namespace CardGFX {
 
@@ -24,7 +25,12 @@ namespace HAL {
             bool failed = false;
         };
         inline AdvState adv;
+        // The interrupt and the checked status read both request a poll.
+        inline std::atomic<uint32_t> keyboardWake{0};
         inline const char* startupError = "Display init failed";
+    }
+    inline bool keyboardPending() {
+        return detail::keyboardWake.load(std::memory_order_relaxed) != 0;
     }
     inline bool keyboardFailed() { return detail::adv.failed; }
     inline const char* initError() { return detail::startupError; }

@@ -7,7 +7,7 @@ Run the following from the project root with Python 3.11 and Clang with C++20.
     python3 tools/verify_firmware.py --slot-size 0xc0000
     python3 tools/verify_firmware.py --slot-size 0xc0000 bin/cardputer-adv
 
-The nine C++ host suites use AddressSanitizer and UndefinedBehaviorSanitizer.
+The eleven C++ host suites use AddressSanitizer and UndefinedBehaviorSanitizer.
 They compile the project's sources with synthetic peripherals in host/stubs
 and host/keyboard_stubs. The runner also checks both header include orders.
 Set CXX to choose a different compatible compiler. No board is required.
@@ -24,7 +24,8 @@ Set CXX to choose a different compatible compiler. No board is required.
                  the two-copy cap, failed initialization, short writes and stalls.
   usb_export.cpp Simulates the CDC FIFO and endpoint separately. Checks claim
                  contention, rejected transfers, callback timing, buffer lifetime,
-                 lost line endings, retries and per-packet and overall timeouts.
+                 lost line endings, retries, keyboard pauses during a transfer,
+                 resets while paused and per-packet and overall timeouts.
   gfx.cpp        Exercises Night Relay timing, skipped intervals, clock wrap,
                  echo expiry and disabling a sensor mid-interval.
                  Checks clipping, grids, rounded corners, focus, transitions and
@@ -56,10 +57,16 @@ Set CXX to choose a different compatible compiler. No board is required.
 
   board.cpp      Checks the ADV-only guard, cold and warm initialization,
                  missing hardware and interrupt registration failures.
+  adv_boot_events.cpp
+                 Checks cold and warm startup when keys arrive between reads,
+                 including full queues, a release and continuous traffic.
+  adv_queue.cpp  Checks G0, delayed navigation and repeats, the first new key,
+                 output pauses, cancellation, and resumed USB and printer jobs.
   adv_faults.cpp Exercises all 56 switches and the interrupt-driven reader.
-                 Checks stale input on restart, retries, queue overflow,
-                 G0 with pending input, empty polls, and stopping USB and
-                 printer output on cancellation or persistent bus errors.
+                 Checks stale input, overflow, G0 and persistent bus errors.
+                 Fails event reads before and after removing the event during
+                 confirmation, cancellation and result replacement. Verifies
+                 that runtime keyboard errors stay off the USB stream.
 
 test_firmware.py checks that packaging rejects incomplete releases, damaged
 or incompatible images, stale builds and oversized Launcher apps when a slot

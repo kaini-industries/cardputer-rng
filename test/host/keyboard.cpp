@@ -471,16 +471,23 @@ void testKeyboardBack() {
         assert(scenes().active() == &menuScene);
     }
 
+    // Back is already queued on Y release. Suppress the very first packet.
+    expectNoSend({enter, -enter});
+    for (int i = 0; i < 7; ++i) loop();
+    expectNoSend({u, -u, y, -y, backtick, -backtick});
+    assert(scenes().active() == &menuScene);
+
     // Stop an active transfer on the frame when backtick arrives.
     // Bytes that already reached the host cannot be recalled.
     expectNoSend({enter, -enter});
     for (int i = 0; i < 7; ++i) loop();
     expectNoSend({u, -u});
-    enqueue({y, -y, backtick, -backtick});
+    enqueue({y, -y});
     loop();  // Hold Y.
     loop();  // Release Y to start the export.
     const auto partialBytes = Serial.sent.size();
     assert(partialBytes && Serial.sent.find("--- KEY (raw hex) ---") == std::string::npos);
+    enqueue({backtick, -backtick});
     loop();
     assert(scenes().active() == &menuScene);
     for (int i = 0; i < 20; ++i) loop();
