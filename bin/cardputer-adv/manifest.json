@@ -7,7 +7,7 @@
   ],
   "chip": "esp32s3",
   "flash_bytes": 8388608,
-  "source_sha256": "e7a08ad795f8cd83504de98420c2fd93a4286b0b07ff976fed9574d1e00c2ad0",
+  "source_sha256": "6c36a880e746bf05f97cd9cbc56567447c0d8877597b75522e9bbc84a1988763",
   "platformio_ini_sha256": "32e81539f664e911204e79a3e96e79eae05e546f4891c6798ab59317305f27c1",
   "partitions": {
     "nvs": {
@@ -59,8 +59,8 @@
     },
     "firmware.bin": {
       "offset": 65536,
-      "size": 756256,
-      "sha256": "4d6f631c36424ea0f2f21fdd1f734463dfc1f271b4dba0ecb428c8cc6d28a33b"
+      "size": 757072,
+      "sha256": "970e0a11559df3240fb84ff87d2db809f651e8c731f7e0d66c6e7308874d05e1"
     }
   }
 }

@@ -536,6 +536,7 @@ void sources() {
         scan({enter});
         scan();
         assert(scenes().active() == &sourcesScene);
+        scan({}, 32);  // Allow the original's entrance animation to settle.
         for (int view = 0; view < 2; ++view) {
             const auto before = HAL::transfers;
             scan({}, 65);

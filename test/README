@@ -20,13 +20,15 @@ Set CXX to choose a different compatible compiler. No board is required.
                  missing ADV keyboards, pin restoration and one-time startup.
                  Covers the first Enter on ADV cold and warm boots, retained
                  configuration, failed and ignored writes, and reader failure
-                 before interrupt setup.
+                 before interrupt setup. Simulates silent failures in the ISR
+                 service and GPIO handler registration.
   matrix_timing.cpp
                  Checks brief N and Back presses at every millisecond offset
                  in 33 ms frames and during 66 ms redraws on the matrix.
                  Exercises USB and Grove, held stops, Back followed by Shift,
-                 Ctrl or Fn, release bounce, distinct taps, rapid Space then
-                 Enter, hidden overlaps, timer errors and late callbacks.
+                 Ctrl or Fn, contact breaks, rebound, distinct taps, short
+                 Sources toggles, hidden Space then Enter, overlapping keys,
+                 confirmation guards, timer errors and late callbacks.
   key_session.cpp
                  Checks the eight hardware fills, independent accelerometer and
                  gyroscope reports, SHA-256 fingerprint and a known HMAC result,
@@ -58,7 +60,8 @@ Set CXX to choose a different compatible compiler. No board is required.
                  sensor-value-independent pixels, and both hex pages after
                  replaying identical inputs through the two generation paths.
                  Boots the original and ADV separately. Tests skyline and
-                 details pixels and hints, zero settled redraws on originals,
+                 details pixels and hints, bounded sunrise updates, skip,
+                 clock wrap, interruption, zero settled redraws on originals,
                  unsupported board rejection and radio loss in ten scenes or
                  transfer states per family. Checks that writes stop on loss.
   keyboard.cpp   Runs both pinned keyboard readers with a simulated GPIO
@@ -87,8 +90,8 @@ Launcher and ZIP images and reject benchmark firmware and stale metadata.
 test_compare_adv.py exercises tools/compare_adv.py with synthetic runs.
 It checks cadence changes, long redraw gaps, overruns, repeated measurement
 IDs, mismatched instrumentation, paired slowdowns, baseline outliers, redraws
-at window boundaries and impossible timing records. For
-the physical v0.8 comparison required before stable, see adv_benchmark/README.md.
+at window boundaries, combined work at matched transfer counts, clock rounding
+and impossible percentile, total and overrun combinations. For the physical v0.8 comparison required before stable, see adv_benchmark/README.md.
 
 test_compare.py checks that the extended verifier rejects an empty fixture
 stream even when Python runs with optimization enabled.

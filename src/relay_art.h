@@ -109,23 +109,25 @@ inline void flight(Canvas& fb, const Theme& t, bool gyro, const Ink& ink, int ag
     }
 }
 
+// Half-widths of the visible rows of a 27px radius disk.
+constexpr uint8_t sunWidths[][3] = {
+    {7,10,12}, {16,18,19}, {21,22,23}, {24,25,25}, {26,26,26},
+    {26,27,26}, {26,26,26}, {25,25,24}, {23,22,21}, {19,18,16}, {12,10,7}
+};
+
 inline void sun(Canvas& fb, const Theme& t, const Ink (&ink)[2],
                 const uint8_t (&slots)[6], unsigned stripe, bool animate) {
-    // RGB565 dusk gradient and half-widths of the visible rows of a 27px radius disk.
+    // RGB565 dusk gradient.
     static constexpr uint16_t colors[] = {
         0xe210, 0xd9af, 0xc98e, 0xb98d, 0xa96c, 0x99cd,
         0x814a, 0x7129, 0x6909, 0x5109, 0x3109
-    };
-    static constexpr uint8_t widths[][3] = {
-        {7,10,12}, {16,18,19}, {21,22,23}, {24,25,25}, {26,26,26},
-        {26,27,26}, {26,26,26}, {25,25,24}, {23,22,21}, {19,18,16}, {12,10,7}
     };
     for (int j = 0; j < 11; ++j) {
         const unsigned age = (stripe + 11 - j) % 11;
         const uint8_t bits = animate && age < 3 ? slots[3 + age] : 0;
         const int y = 3 + 5 * j;
         for (int row = 0; row < 3; ++row) {
-            const int half = widths[j][row];
+            const int half = sunWidths[j][row];
             for (int side = 0; side < 2; ++side) {
                 uint16_t color = colors[j];
                 if (bits & (1 << side))
@@ -135,6 +137,14 @@ inline void sun(Canvas& fb, const Theme& t, const Ink (&ink)[2],
         }
         if (bits == 3 && age == 0) fb.fillRect(119, y, 2, 3, t.fgPrimary);
     }
+}
+
+inline void towerTips(Canvas& fb, const Theme& t) {
+    // Only these three antennae in UI::skyline extend above screen row 76.
+    fb.setPixel(46, 55, t.success);
+    fb.setPixel(186, 55, t.success);
+    fb.setPixel(116, 53, t.success);
+    fb.drawVLine(116, 54, 2, t.border);
 }
 
 inline void drawSky(Canvas& fb, const Theme& t, const uint8_t (&slots)[6],
@@ -149,11 +159,7 @@ inline void drawSky(Canvas& fb, const Theme& t, const uint8_t (&slots)[6],
     UI::star(fb, 226, 29, t.accentMuted, 1);
     UI::star(fb, 168, 52, t.accentMuted, 1);
 
-    // Only these three antennae in UI::skyline extend above screen row 76.
-    fb.setPixel(46, 55, t.success);
-    fb.setPixel(186, 55, t.success);
-    fb.setPixel(116, 53, t.success);
-    fb.drawVLine(116, 54, 2, t.border);
+    towerTips(fb, t);
 
     uint8_t active = 0;
     for (uint8_t mask : slots) active |= mask;
@@ -169,40 +175,75 @@ inline void drawSky(Canvas& fb, const Theme& t, const uint8_t (&slots)[6],
     sun(fb, t, ink, slots, stripe, animate);
 }
 
-// A single static widget covers rows 20–121 on the original and v1.1.
-// The main loop checks the controller before every frame and halts on loss.
-// This view never samples the RNG or infers a measure of key strength.
-inline void drawOriginal(Canvas& fb, const Theme& t, bool details) {
-    if (details) {
-        auto row = [&](int y, const char* label, const char* value, uint16_t color) {
-            fb.drawText(11, y, label, t.fgSecondary);
-            fb.drawText(228 - fb.textWidth(value), y, value, color);
-        };
-        row(0, "Source", "ESP32-S3 hardware RNG", t.fgPrimary);
-        row(14, "Radio", "Bluetooth enabled", t.accent);
-        row(28, "Motion", "No sensor on this model", t.fgPrimary);
-        row(42, "Key size", "8 x 32 bytes", t.fgPrimary);
-    } else {
-        for (int i = 0; i < 53; ++i) {
-            const int x = (13 + i * 53) % SCREEN_W;
-            const int y = (i * i * 7 + i * 13) % 68 - 4;
-            if ((y >= 8 && y < 37) || (x > 87 && x < 153)) continue;
-            fb.setPixel(x, y, i % 3 ? t.divider : t.border);
-        }
-        const Ink ink[] = {inkFor(false, t), inkFor(true, t)};
-        constexpr uint8_t noReports[6]{};
-        sun(fb, t, ink, noReports, 0, false);
-        UI::star(fb, 45, 4, t.border);
-        UI::star(fb, 195, 4, t.border);
-        fb.drawText(9, 13, "HARDWARE RNG", t.fgPrimary);
-        fb.drawText(21, 26, "ESP32-S3", t.accent);
-        fb.drawText(168, 13, "BLUETOOTH", t.fgPrimary);
-        fb.drawText(174, 26, "ENABLED", t.accent);
+// Original and v1.1 only. The sunrise is a timed entrance, independent of
+// key generation. The app checks the controller before every displayed frame.
+inline void drawSunrise(Canvas& fb, const Theme& t, uint8_t drop) {
+    static const uint16_t dawn[] = {
+        rgb565(255, 215, 123), rgb565(255, 185, 99), rgb565(255, 146, 99),
+        rgb565(255, 113, 115), rgb565(255, 85, 140), rgb565(247, 60, 148),
+        rgb565(222, 48, 148), rgb565(181, 44, 148), rgb565(140, 40, 140),
+        rgb565(107, 36, 123), rgb565(74, 28, 107)
+    };
+    for (int i = 0; i < 53; ++i) {
+        const int x = (13 + i * 53) % SCREEN_W;
+        const int y = (i * i * 7 + i * 13) % 68 - 4;
+        if ((y >= 18 && y < 43) || (x > 87 && x < 153)) continue;
+        fb.setPixel(x, y, i % 3 ? t.divider : t.border);
     }
-    UI::skyline(fb, 0, 84, SCREEN_W, t);
-    fb.drawHLine(0, 84, SCREEN_W, t.divider);
-    UI::center(fb, 90, details ? "Key bytes drawn only on request"
-                               : "No motion sensor on this model", t.fgSecondary);
+    UI::star(fb, 77, 9, t.border);
+    UI::star(fb, 161, 12, t.accentMuted);
+    for (int j = 0; j < 11; ++j) {
+        const int y = 3 + 5 * j + drop;
+        if (y >= fb.height()) break;
+        for (int row = 0; row < 3; ++row) {
+            const int half = sunWidths[j][row];
+            fb.drawHLine(120 - half, y + row, 2 * half, dawn[j]);
+        }
+    }
+    towerTips(fb, t);
+
+    // A chip and a radio mast flank the sun. Neither is an activity meter.
+    fb.drawRect(40, 5, 9, 9, t.accent);
+    fb.fillRect(43, 8, 3, 3, t.accent);
+    for (int i = 1; i <= 7; i += 3) {
+        fb.drawVLine(40 + i, 3, 2, t.accent);
+        fb.drawVLine(40 + i, 14, 2, t.accent);
+        fb.drawHLine(38, 5 + i, 2, t.accent);
+        fb.drawHLine(49, 5 + i, 2, t.accent);
+    }
+    fb.fillRect(193, 7, 3, 3, t.accent);
+    fb.drawVLine(194, 10, 6, t.accent);
+    fb.drawHLine(191, 15, 7, t.accent);
+    for (int side : {-1, 1}) {
+        fb.drawVLine(194 + side * 4, 6, 5, t.accent);
+        fb.drawVLine(194 + side * 7, 5, 7, t.accent);
+        fb.setPixel(194 + side * 6, 4, t.accent);
+        fb.setPixel(194 + side * 6, 12, t.accent);
+    }
+    fb.drawText(9, 21, "HARDWARE RNG", t.fgPrimary);
+    fb.drawText(21, 33, "ESP32-S3", t.accent);
+    fb.drawText(168, 21, "BLUETOOTH", t.fgPrimary);
+    fb.drawText(174, 33, "ENABLED", t.accent);
+}
+
+inline void drawDetails(Canvas& fb, const Theme& t) {
+    auto row = [&](int y, const char* label, const char* value, uint16_t color) {
+        UI::band(fb, 6, y, 5, 7, 2, t.accentMuted);
+        fb.drawText(16, y, label, t.fgSecondary);
+        fb.drawText(233 - fb.textWidth(value), y, value, color);
+    };
+    row(0, "Source", "ESP32-S3 hardware RNG", t.fgPrimary);
+    row(14, "Radio", "Bluetooth enabled", t.accent);
+    row(28, "Motion", "No sensor on this model", t.fgPrimary);
+    row(42, "Key size", "256 B (8 x 32 B)", t.fgPrimary);
+    towerTips(fb, t);
+}
+
+inline void drawOriginalBase(Canvas& fb, const Theme& t, bool details) {
+    UI::skyline(fb, 0, 28, SCREEN_W, t);
+    fb.drawHLine(0, 28, SCREEN_W, t.divider);
+    UI::center(fb, 34, details ? "Key bytes drawn only on request"
+                               : "No motion sensor  /  256 B per key", t.fgSecondary);
 }
 
 } // namespace RelayArt

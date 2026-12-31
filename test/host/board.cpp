@@ -15,6 +15,7 @@ void rejected(std::string_view error) {
     // M5.begin ran, but M5Cardputer.begin must not have run.
     assert(HAL::initError() == error && M5.starts == starts + 1);
     assert(!keyboardInterrupt && !clockTick && pinModes[8] == INPUT && pinModes[9] == INPUT);
+    assert(!irqDisables);
     assert(modes[0] == pin_mode_t::input && modes[1] == pin_mode_t::input);
 }
 }
@@ -75,7 +76,22 @@ int main(int argc, char** argv) {
         bus.failedWrite = TCA8418_REG_GPIO_INT_EN_3;
         assert(!CardGFX::init() && CardGFX::initError() == std::string_view("Keyboard init failed"));
         assert(!keyboardInterrupt && bus.registers[TCA8418_REG_CFG] == (warm ? TCA8418_REG_CFG_GPI_IEN : 0));
-        std::puts(warm ? "ADV warm init failure caught" : "ADV cold init failure caught");
+        bus.failedWrite = -1;
+        // Both paths return silently from Arduino's attachInterruptArg.
+        // The pinned reader still enables the chip's key-event interrupt.
+        auto& irq = GPIO.pin[GPIO_NUM_11];
+        for (auto failure : {InterruptFailure::Service, InterruptFailure::Handler}) {
+            irqFailure = failure;
+            bus.registers[TCA8418_REG_CFG] = warm ? enabled : 0;
+            irq.int_type = warm ? GPIO_INTR_ANYEDGE : GPIO_INTR_DISABLE;
+            irq.int_ena = warm ? GPIO_LL_INTR_ENA : 0;
+            assert(!CardGFX::init() && CardGFX::initError() == std::string_view("Keyboard init failed"));
+            assert(!keyboardInterrupt && bus.registers[TCA8418_REG_CFG] == enabled);
+            assert(!irq.int_ena && irq.int_type == (failure == InterruptFailure::Service
+                                                   ? GPIO_INTR_DISABLE : GPIO_INTR_ANYEDGE));
+        }
+        std::puts(warm ? "ADV warm reader and interrupt failures caught"
+                       : "ADV cold reader and interrupt failures caught");
         return 0;
     }
     const auto starts = M5.starts, reads = bus.cfgReads, writes = bus.cfgWrites;
@@ -85,6 +101,7 @@ int main(int argc, char** argv) {
     assert(HAL::init()); // Idempotent. No second keyboard or re-probing.
     assert(M5.starts == starts + 2 && bus.accesses == accesses);
     assert(samples == (original ? 4 : 0));
+    assert(irqDisables == (original ? 0 : 1));
     assert(modes[0] == pin_mode_t::input && modes[1] == pin_mode_t::input);
     assert(CardGFX::init());
     if (original) {

@@ -19,6 +19,7 @@ else:
 BASELINE = "e5e7c5e34da4738cb9adde4b351c923816ec3a62db83cd430c22c97e497f1771"
 BUILDS = fw.ROOT / "release/adv-benchmark"
 PAIRS = 5
+FRAME_BUDGET_US = 33_000  # CardGFX::FRAME_TIME_MS in the v2 measurement harness.
 EXPECTED = {"active_frames": 240, "still_frames": 65, "still_transfers": 0,
             "cancel_draws": 7, "result_draws": 8, "exports": 0}
 TIMINGS = ("startup_us", "sources_us", "cancel_us", "generate_us", "active_us",
@@ -41,6 +42,71 @@ def build_identity(directory, image, source):
             or fw.BENCHMARK_SCHEMA.encode() not in app or source.encode() not in app):
         raise ValueError(f"{image}: wrong instrumented firmware")
     return digest
+
+
+def ranked_bounds(count, maximum, p95, *, p50=None, overruns=None):
+    """Bounds on each sorted timing from the harness's nearest-rank percentiles."""
+    ranks = [((95 * count + 99) // 100, p95)]
+    if p50 is not None:
+        ranks.append(((count + 1) // 2, p50))
+    for index in range(1, count + 1):
+        low, high = 1, maximum
+        for rank, value in ranks:
+            if index >= rank:
+                low = max(low, value)
+            if index <= rank:
+                high = min(high, value)
+        if overruns is not None:
+            if index > count - overruns:
+                low = max(low, FRAME_BUDGET_US + 1)
+            else:
+                high = min(high, FRAME_BUDGET_US)
+        yield low, high
+
+
+def check_timings(row, number):
+    frames, transfers = row["active_frames"], row["sky_transfers"]
+    active, gap = row["active_us"], row["sky_max_gap_us"]
+    overruns = row.get("overruns")
+    if transfers > frames or type(overruns) is not int or not 0 <= overruns <= frames:
+        raise ValueError(f"line {number}: inconsistent frame counts")
+    # N transfer completions partition the window into N+1 gaps. Each transfer
+    # must fit in the gap ending at its completion.
+    if (gap * (transfers + 1) < active or gap * transfers < row["sky_total_us"]
+            or not row["sky_p95_us"] <= gap <= active):
+        raise ValueError(f"line {number}: inconsistent sky gap")
+
+    # Each active frame contains work and at most one sky push. Sorting each
+    # series preserves these inequalities if frames without pushes get zeros.
+    frame = ranked_bounds(frames, active, row["frame_p95_us"], p50=row["frame_p50_us"])
+    work = ranked_bounds(frames, active, row["work_p95_us"], overruns=overruns)
+    sky = [(0, 0)] * (frames - transfers)
+    sky.extend(ranked_bounds(transfers, gap, row["sky_p95_us"], p50=row["sky_p50_us"]))
+    min_sky = max_sky = min_work = max_work = 0
+    min_frame = min_other = min_wait = 0
+    for (f_min, f_max), (w_min, w_max), (s_min, s_max) in zip(frame, work, sky, strict=True):
+        w_max = min(w_max, f_max)
+        s_max = min(s_max, w_max)
+        w_min = max(w_min, s_min)
+        f_min = max(f_min, w_min)
+        if s_min > s_max or w_min > w_max or f_min > f_max:
+            raise ValueError(f"line {number}: inconsistent percentiles or overruns")
+        min_sky += s_min
+        max_sky += s_max
+        min_work += w_min
+        max_work += w_max
+        min_frame += f_min
+        min_other += max(0, w_min - s_max)
+        min_wait += max(0, f_min - w_max)
+    if not min_sky <= row["sky_total_us"] <= max_sky:
+        raise ValueError(f"line {number}: inconsistent sky total")
+    row["work_nontransfer_us"] = row["work_total_us"] - row["sky_total_us"]
+    if (row["work_nontransfer_us"] < min_other
+            or not min_work <= row["work_total_us"] <= min(max_work, active)):
+        raise ValueError(f"line {number}: inconsistent work total")
+    # The full window also includes the gaps between successive loops.
+    if min_frame > active or row["work_total_us"] + min_wait > active:
+        raise ValueError(f"line {number}: inconsistent active window")
 
 
 def measurements(lines, candidate, builds=BUILDS):
@@ -71,26 +137,8 @@ def measurements(lines, candidate, builds=BUILDS):
             value = row.get(metric)
             if type(value) is not int or value <= 0:
                 raise ValueError(f"line {number}: invalid {metric}")
-        frames, transfers = row["active_frames"], row["sky_transfers"]
-        # N transfer completions partition the active window into N+1 gaps,
-        # including the intervals before the first and after the last push.
-        if (row["sky_max_gap_us"] * (transfers + 1) < row["active_us"]
-                or row["sky_max_gap_us"] * transfers < row["sky_total_us"]
-                or not row["sky_p95_us"] <= row["sky_max_gap_us"] <= row["active_us"]):
-            raise ValueError(f"line {number}: inconsistent sky gap")
-        # Every measured frame must have positive work. At least frames-N
-        # frames have no transfer and contribute at least one microsecond each.
-        row["work_nontransfer_us"] = row["work_total_us"] - row["sky_total_us"]
-        below_p95 = (frames * 95 + 99) // 100 - 1  # Maximum below nearest rank.
-        if (transfers > frames or row["work_nontransfer_us"] < frames - transfers
-                or row["work_total_us"] < below_p95 + (frames - below_p95) * row["work_p95_us"]
-                or row["work_total_us"] > row["active_us"]):
-            raise ValueError(f"line {number}: inconsistent work total")
-        if (type(row.get("overruns")) is not int or not 0 <= row["overruns"] <= frames
-                or row["work_p95_us"] > row["frame_p95_us"]
-                or row["frame_p95_us"] < row["frame_p50_us"] or row["sky_p95_us"] < row["sky_p50_us"]
-                or row["min_heap_bytes"] > row["free_heap_bytes"]
-                or row["largest_block_bytes"] > row["free_heap_bytes"]):
+        check_timings(row, number)
+        if (row["min_heap_bytes"] > row["free_heap_bytes"] or row["largest_block_bytes"] > row["free_heap_bytes"]):
             raise ValueError(f"line {number}: inconsistent measurements")
         row["sky_mean_us"] = row["sky_total_us"] / row["sky_transfers"]
         row["sky_hz"] = row["sky_transfers"] * 1_000_000 / row["active_us"]
@@ -115,15 +163,25 @@ def compare(baseline, candidate):
     """Report median differences and paired changes, with explicit animation limits."""
     review = []
     print(f"{'Median metric':22} {'v0.8':>12} {'candidate':>12} {'paired delta':>14} {'tolerance':>12}")
-    # An update at the edge of the window adds a complete transfer. Gate raw
-    # work only for matched counts. Always check other work and transfer costs.
+    # Compare combined work in every pair. Price the candidate's pushes at
+    # its own mean cost, using that pair's baseline count. Matched pairs
+    # retain their exact totals even when another pair crosses a boundary.
+    count_delta = [b["sky_transfers"] - a["sky_transfers"]
+                   for a, b in zip(baseline, candidate, strict=True)]
     reported = {"sky_transfers", "sky_total_us"}
-    if any(a["sky_transfers"] != b["sky_transfers"] for a, b in zip(baseline, candidate, strict=True)):
+    timings = TIMINGS
+    if any(count_delta):
         reported.add("work_total_us")
-    for metric in (*TIMINGS, "work_nontransfer_us", "overruns", "sky_transfers", "sky_total_us",
+        timings = (*TIMINGS, "work_adjusted_us")
+    for metric in (*timings, "work_nontransfer_us", "overruns", "sky_transfers", "sky_total_us",
                    "sky_mean_us", "sky_hz", *MEMORY):
-        old = [row[metric] for row in baseline]
-        new = [row[metric] for row in candidate]
+        if metric == "work_adjusted_us":
+            old = [row["work_total_us"] for row in baseline]
+            new = [row["work_total_us"] - change * row["sky_mean_us"]
+                   for row, change in zip(candidate, count_delta, strict=True)]
+        else:
+            old = [row[metric] for row in baseline]
+            new = [row[metric] for row in candidate]
         delta = [b - a for a, b in zip(old, new, strict=True)]
         summary = f"{metric:22} {median(old):12.2f} {median(new):12.2f} {median(delta):+14.2f}"
         if metric in reported:
@@ -142,7 +200,13 @@ def compare(baseline, candidate):
             continue
         if metric in MEMORY:
             change, delta = -change, [-d for d in delta]
-        if (change > limit or median(delta) > limit or min(delta) > 0
+        # The phase replay shows one microsecond of work and two of active
+        # time per extra transfer from timestamp reads. Only discount this
+        # rounding in the all-five test, never in either median comparison.
+        ticks = {"active_us": 2, "work_nontransfer_us": 1, "work_adjusted_us": 1}.get(metric, 0)
+        persistent = all(d > (ticks * n if 0 < n <= 2 else 0)
+                         for d, n in zip(delta, count_delta, strict=True))
+        if (change > limit or median(delta) > limit or persistent
                 or (metric == "sky_max_gap_us" and max(old + new) > 200_000)):
             review.append(metric)
     return review

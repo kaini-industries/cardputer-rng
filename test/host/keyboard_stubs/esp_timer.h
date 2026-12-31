@@ -1,10 +1,10 @@
 #pragma once
 #include <Arduino.h>
 #include <cassert>
+#include <esp_err.h>
 
 // Model periodic task dispatch while delay() is pacing a frame or the
 // simulated display is busy. Pins can change independently of timer ticks.
-constexpr int ESP_OK = 0;
 struct esp_timer_create_args_t {
     void (*callback)(void*);
     void* arg;

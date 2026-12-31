@@ -1,5 +1,7 @@
 #include "cardgfx_hal.h"
 #include <M5Cardputer.h>
+#include <driver/gpio.h>
+#include <hal/gpio_ll.h>
 #include <utility/Adafruit_TCA8418/Adafruit_TCA8418_registers.h>
 
 namespace CardGFX {
@@ -27,17 +29,27 @@ static bool matrixPinsFloat() {
     return ok;
 }
 
+// M5Cardputer 1.1.1 uses GPIO11 for the ADV keyboard interrupt. It is a
+// matrix output on the other boards, so touch it only after the ADV probe.
+static constexpr auto ADV_KEYBOARD_IRQ = GPIO_NUM_11;
+
 static bool prepareAdvKeyboard() {
     // A warm restart can retain the previous reader's configuration. Start
     // with KE_IEN clear so InputManager's readback proves this boot reached
-    // enableInterrupts(), which follows attachment of the pinned reader's ISR.
+    // enableInterrupts(), which follows the reader's interrupt setup attempt.
     auto& bus = M5Cardputer.In_I2C;
     uint8_t cfg;
     if (!bus.readRegister(0x34, TCA8418_REG_CFG, &cfg, 1, 400000)) return false;
-    if (!(cfg & TCA8418_REG_CFG_KE_IEN)) return true;
-    const uint8_t disabled = cfg & ~TCA8418_REG_CFG_KE_IEN;
-    return bus.writeRegister8(0x34, TCA8418_REG_CFG, disabled, 400000) &&
-           bus.readRegister(0x34, TCA8418_REG_CFG, &cfg, 1, 400000) && cfg == disabled;
+    if (cfg & TCA8418_REG_CFG_KE_IEN) {
+        const uint8_t disabled = cfg & ~TCA8418_REG_CFG_KE_IEN;
+        if (!bus.writeRegister8(0x34, TCA8418_REG_CFG, disabled, 400000) ||
+            !bus.readRegister(0x34, TCA8418_REG_CFG, &cfg, 1, 400000) || cfg != disabled)
+            return false;
+    }
+    // Arduino pinMode preserves the previous edge setting. Clear both it
+    // and the CPU route so a failed attach cannot pass on stale state.
+    return gpio_intr_disable(ADV_KEYBOARD_IRQ) == ESP_OK &&
+           gpio_set_intr_type(ADV_KEYBOARD_IRQ, GPIO_INTR_DISABLE) == ESP_OK;
 }
 
 bool init(uint8_t rotation, uint8_t brightness) {
@@ -77,6 +89,14 @@ bool init(uint8_t rotation, uint8_t brightness) {
     }
     // InputManager installs the matrix reader separately on K132/K132-V11.
     M5Cardputer.begin(cfg, adv);
+    // attachInterruptArg returns void, and the TCA can be enabled even if
+    // the ESP32 ISR service failed. On the S3 a successful handler install
+    // enables the CPU route in addition to selecting CHANGE (both edges).
+    if (adv && (GPIO.pin[ADV_KEYBOARD_IRQ].int_type != GPIO_INTR_ANYEDGE ||
+                GPIO.pin[ADV_KEYBOARD_IRQ].int_ena != GPIO_LL_INTR_ENA)) {
+        detail::startupError = "Keyboard init failed";
+        return false;
+    }
 
     M5Cardputer.Display.setRotation(rotation);
     M5Cardputer.Display.setBrightness(brightness);

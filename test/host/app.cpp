@@ -302,32 +302,49 @@ void testOriginalSources() {
     press('e');
     assert(scenes().active() == &sourcesScene);
     checkTitle("ENTROPY SOURCES", "");
-    checkHint("[ENT] Generate [SPC] Details [`] Menu");
-    checkText(9, 33, "HARDWARE RNG", theme().fgPrimary);
-    checkText(21, 46, "ESP32-S3", theme().accent);
-    checkText(168, 33, "BLUETOOTH", theme().fgPrimary);
-    checkText(174, 46, "ENABLED", theme().accent);
-    checkText(30, 110, "No motion sensor on this model", theme().fgSecondary);
+    checkHint("[SPC] Details [ENT] Generate [`] Menu");
+    checkText(9, 41, "HARDWARE RNG", theme().fgPrimary);
+    checkText(21, 53, "ESP32-S3", theme().accent);
+    checkText(168, 41, "BLUETOOTH", theme().fgPrimary);
+    checkText(174, 53, "ENABLED", theme().accent);
+    checkText(18, 110, "No motion sensor  /  256 B per key", theme().fgSecondary);
+    const auto start = panel;
+    const auto pushes = watch(32, both);
+    assert(pushes >= 12 && pushes <= 16 && panel != start);
     const auto skyline = panel;
     assert(watch(65, both) == 0);
     press(' ');
-    checkHint("[ENT] Generate [SPC] Skyline [`] Menu");
-    checkText(103, 20, "ESP32-S3 hardware RNG", theme().fgPrimary);
-    checkText(127, 34, "Bluetooth enabled", theme().accent);
-    checkText(91, 48, "No sensor on this model", theme().fgPrimary);
-    checkText(157, 62, "8 x 32 bytes", theme().fgPrimary);
+    checkHint("[SPC] Skyline [ENT] Generate [`] Menu");
+    checkText(108, 20, "ESP32-S3 hardware RNG", theme().fgPrimary);
+    checkText(132, 34, "Bluetooth enabled", theme().accent);
+    checkText(96, 48, "No sensor on this model", theme().fgPrimary);
+    checkText(138, 62, "256 B (8 x 32 B)", theme().fgPrimary);
     checkText(27, 110, "Key bytes drawn only on request", theme().fgSecondary);
+    const auto details = panel;
     assert(panel != skyline && watch(65, both) == 0);
     press(' ');
-    assert(panel == skyline);
+    assert(panel == skyline && watch(32) == 0);
     press(' ');
     for (char key : {'u', 'p', 'y'}) press(key);
     press('`');
     assert(panel == menu && !hardwareReads && !fillCount);
     assert(!M5.Imu.reads && !M5.Imu.updates && Serial.sent.empty() && Serial1.sent.empty());
+    clockMs = UINT32_MAX - 300; // Wrap partway through the sunrise.
     press('e');
-    assert(panel == skyline);
+    assert(panel == start && watch(32) == pushes && panel == skyline);
     cancel();
+    press('e');
+    press(' '); // Stop mid-rise, with no latent repaint on either view.
+    assert(panel == details && watch(32) == 0);
+    press(' ');
+    assert(panel == skyline && watch(32) == 0);
+    cancel();
+    M5Cardputer.Keyboard.state.shift = true;
+    press('E');
+    assert(panel == skyline && watch(32) == 0);
+    cancel();
+    assert(panel == menu && !hardwareReads && !fillCount);
+    assert(!M5.Imu.reads && !M5.Imu.updates && Serial.sent.empty() && Serial1.sent.empty());
 }
 
 void testSourcesGeneration() {

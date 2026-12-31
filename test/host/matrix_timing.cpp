@@ -3,16 +3,21 @@
 #include "main.cpp"
 #include <esp_timer.h>
 #include <algorithm>
+#include <array>
 #include <cassert>
 
 namespace CardGFX::HAL {
 unsigned displayDelay = 0;
+std::array<uint16_t, SCREEN_W * SCREEN_H> panel;
 bool init(uint8_t, uint8_t) {
     M5Cardputer.begin(false);
     return true;
 }
-void clear(uint16_t) {}
-void pushRegion(int16_t, int16_t, uint16_t, uint16_t, const uint16_t*) {
+void clear(uint16_t color) { panel.fill(color); }
+void pushRegion(int16_t x, int16_t y, uint16_t w, uint16_t h, const uint16_t* data) {
+    assert(x >= 0 && x + w <= SCREEN_W && y >= 0 && y + h <= SCREEN_H);
+    for (unsigned row = 0; row < h; ++row)
+        std::copy_n(data + row * w, w, panel.data() + (y + row) * SCREEN_W + x);
     delay(displayDelay);
     displayDelay = 0;
 }
@@ -24,8 +29,9 @@ struct Switch { unsigned line, pin; };
 constexpr Switch keyEnter{1, 7}, keyBack{7, 13}, keyStop{4, 5};
 constexpr Switch usb{2, 4}, print{6, 6}, yes{6, 4};
 constexpr Switch space{0, 7}, shift{1, 13}, ctrl{4, 13}, fn{5, 13};
+constexpr Switch sources{2, 15};
 struct Pulse { Switch key; unsigned offset, duration; };
-Pulse first, second;
+Pulse first, second, third;
 uint32_t start;
 size_t bytesAtTap;
 
@@ -41,16 +47,17 @@ void tap(Switch key) {
 void pulse() {
     const auto elapsed = millis() - start;
     if (elapsed == first.offset) bytesAtTap = Serial.sent.size() + Serial1.sent.size();
-    for (auto p : {first, second}) {
+    for (auto p : {first, second, third}) {
         if (!p.duration) continue;
         if (elapsed == p.offset) press(p.key);
         if (elapsed == p.offset + p.duration) release(p.key);
     }
 }
 
-void replay(Pulse a, Pulse b, unsigned latency = 0) {
+void replay(Pulse a, Pulse b, unsigned latency = 0, Pulse c = {}) {
     first = a;
     second = b;
+    third = c;
     start = millis();
     bytesAtTap = 0;
     TimerFixture::setPins = pulse;
@@ -60,7 +67,8 @@ void replay(Pulse a, Pulse b, unsigned latency = 0) {
     assert(!HAL::displayDelay);
     for (int i = 0; i < 12; ++i) loop();
     TimerFixture::setPins = nullptr;
-    assert(millis() - start >= std::max(a.offset + a.duration, b.offset + b.duration));
+    assert(millis() - start >= std::max({a.offset + a.duration, b.offset + b.duration,
+                                         c.offset + c.duration}));
 }
 
 void result() {
@@ -87,15 +95,111 @@ void cancelAt(bool serial, bool back, unsigned latency, unsigned offset, unsigne
     if (!back) tap(keyBack);
 }
 
-void replaceAfterSpace(unsigned enterAt, bool replace) {
+void replaceAfterSpace(unsigned enterAt, bool replace, bool busy = false) {
     result();
     const auto before = fillCount;
     // The UI sees Space at +33 ms. For Enter arriving by +66 ms only
     // the timer can distinguish a clean release from an overlapping press.
-    replay({space, 5, 35}, {keyEnter, enterAt, 60});
+    // With a slow display the entire Space tap can also fall between polls.
+    if (busy) replay({space, 1, 50}, {keyEnter, enterAt, 60}, 66);
+    else replay({space, 5, 35}, {keyEnter, enterAt, 60});
     assert(scenes().active() == &rngScene && fillCount == before + (replace ? 8 : 0));
     assert(Serial.sent.empty() && Serial1.sent.empty());
     tap(keyBack);
+}
+
+void sourceControls() {
+    const auto fills = fillCount;
+    const auto reads = hardwareReads;
+    auto settle = [] {
+        for (int i = 0; i < 32; ++i) loop();
+        assert(scenes().active() == &sourcesScene);
+    };
+    tap(sources);
+    const auto entering = HAL::panel;
+    settle();
+    const auto skyline = HAL::panel;
+    assert(entering != skyline);
+    tap(keyBack);
+    press(shift);
+    press(sources);
+    loop();
+    release(sources);
+    release(shift);
+    loop();
+    assert(HAL::panel == skyline);  // Shift+E skips the sunrise.
+    tap(space);
+    settle();
+    const auto details = HAL::panel;
+    assert(skyline != details);
+    tap(space);
+    settle();
+    assert(HAL::panel == skyline);
+    for (unsigned latency : {0U, 66U}) {
+        for (unsigned offset = 1; offset <= (latency ? latency : FRAME_TIME_MS); ++offset) {
+            replay({space, offset, 20}, {}, latency);
+            assert(HAL::panel == details);
+            replay({space, offset, 20}, {}, latency);
+            settle();
+            assert(HAL::panel == skyline);
+        }
+    }
+    // An overlapping modifier must not turn into a delayed toggle.
+    replay({space, 5, 20}, {ctrl, 8, 13});
+    assert(HAL::panel == skyline);
+    tap(keyBack);
+    for (unsigned gap : {8U, 12U, 16U, 20U, 24U, 28U, 32U, 40U}) {
+        replay({sources, 5, 35}, {space, 40 + gap, 60});
+        settle();
+        assert(HAL::panel == details);
+        tap(keyBack);
+    }
+    // Here the entire Space tap fits between the E frame and the next
+    // poll. Only the clean gap before Space can authorize the toggle.
+    for (unsigned gap : {0U, 8U}) {
+        replay({sources, 5, 29}, {space, 34 + gap, 20});
+        settle();
+        assert(HAL::panel == (gap ? details : skyline));
+        tap(keyBack);
+    }
+    replay({sources, 5, 35}, {space, 30, 50});
+    settle();
+    assert(HAL::panel == skyline);
+    tap(keyBack);
+    assert(fillCount == fills && hardwareReads == reads && Serial.sent.empty() && Serial1.sent.empty());
+
+    // Capture must end with the scene. The same short tap on a result
+    // cannot change the displayed key format.
+    result();
+    const auto keyView = HAL::panel;
+    replay({space, 5, 20}, {});
+    assert(HAL::panel == keyView);
+    tap(keyBack);
+}
+
+void backDropout(unsigned phase, unsigned gap) {
+    // A momentary open contact during one held Back must neither rearm
+    // Back nor allow Enter through to the newly exposed menu or picker.
+    auto pressBack = [phase, gap] {
+        delay((4 + phase - TimerFixture::ticks) % 4);
+        replay({keyBack, 5, 11}, {keyBack, 16 + gap, 124 - gap}, 0, {keyEnter, 55, 55});
+    };
+    result();
+    const auto fills = fillCount;
+    pressBack();
+    assert(scenes().active() == &menuScene && fillCount == fills);
+    assert(Serial.sent.empty() && Serial1.sent.empty());
+    menuScene.menuList.setSelected(2);
+    tap(keyEnter);
+    tap(keyEnter);
+    for (int i = 0; i < DiceScene::ANIM_TOTAL; ++i) loop();
+    assert(scenes().active() == &diceScene && !diceScene.selectingDie);
+    const auto reads = hardwareReads;
+    pressBack();
+    assert(scenes().active() == &diceScene && diceScene.selectingDie && hardwareReads == reads);
+    tap(keyBack);
+    assert(scenes().active() == &menuScene);
+    menuScene.menuList.setSelected(0);
 }
 
 void backFromDice(Pulse firstBack, Pulse secondBack, bool deliberate) {
@@ -130,6 +234,16 @@ void hiddenOverlap(Switch first, Switch other, bool output) {
     for (int i = 0; i < 12; ++i) loop();
     assert(fillCount == before && Serial.sent.empty() && Serial1.sent.empty());
     assert(scenes().active() == &rngScene);
+    tap(keyBack);
+}
+
+void hiddenSpaceBeforeYes(Switch output) {
+    result();
+    tap(output);
+    // The exception for a clean Enter after a hidden Space must not make
+    // Y a valid confirmation in that same slow frame.
+    replay({space, 1, 50}, {yes, 59, 60}, 66);
+    assert(Serial.sent.empty() && Serial1.sent.empty() && !Serial1);
     tap(keyBack);
 }
 }
@@ -171,8 +285,15 @@ int main() {
     for (unsigned gap : {8U, 12U, 16U, 20U, 24U, 28U, 32U, 40U})
         replaceAfterSpace(40 + gap, true);
     replaceAfterSpace(34, false);
+    for (unsigned gap : {8U, 12U, 20U}) replaceAfterSpace(51 + gap, true, true);
+    replaceAfterSpace(45, false, true);
+    sourceControls();
+    for (unsigned phase = 0; phase < 4; ++phase)
+        for (unsigned gap = 0; gap <= 8; ++gap) backDropout(phase, gap);
     backFromDice({keyBack, 5, 60}, {keyBack, 68, 4}, false);
-    backFromDice({keyBack, 5, 60}, {keyBack, 68, 6}, false);
+    for (unsigned gap : {3U, 8U, 12U, 16U, 20U, 30U})
+        for (unsigned phase = 0; phase < 4; ++phase)
+            backFromDice({keyBack, 5 + phase, 60}, {keyBack, 65 + phase + gap, 6}, false);
     backFromDice({keyBack, 5, 60}, {keyBack, 87, 35}, true);
     // Both taps are captured in adjacent frames with no all-up UI poll.
     backFromDice({keyBack, 3, 20}, {keyBack, 55, 20}, true);
@@ -180,6 +301,8 @@ int main() {
     hiddenOverlap(keyEnter, keyStop, false);
     hiddenOverlap(yes, print, true);
     hiddenOverlap(yes, keyStop, true);
+    hiddenSpaceBeforeYes(usb);
+    hiddenSpaceBeforeYes(print);
 
     const auto late = TimerFixture::handle;
     radioRunning = false;
@@ -189,6 +312,6 @@ int main() {
     late.callback(late.arg);
     assert(scanLine == previous);
     assert(!M5Cardputer.In_I2C.accesses && !M5Cardputer.Ex_I2C.accesses);
-    std::printf("Matrix passed %u short cancel timings, held stops, modifiers, release bounce, "
-                "rapid Enter, hidden chords and timer shutdown.\n", count);
+    std::printf("Matrix passed %u short cancel timings, held stops, modifiers, press and release "
+                "bounce, Sources toggles, rapid Enter, hidden chords and timer shutdown.\n", count);
 }

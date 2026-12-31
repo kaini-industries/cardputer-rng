@@ -113,19 +113,87 @@ class CompareAdvTests(unittest.TestCase):
         groups = bench.measurements(map(json.dumps, self.rows), self.candidate, self.builds)
         with redirect_stdout(io.StringIO()) as out:
             self.assertEqual(bench.compare(*groups), [])
-        for metric in ("work_total_us", "work_nontransfer_us", "sky_transfers", "sky_total_us"):
+        for metric in ("work_total_us", "work_adjusted_us", "work_nontransfer_us", "sky_transfers", "sky_total_us"):
             self.assertIn(metric, out.getvalue())
         self.assertIn("+5002.00", out.getvalue())
+        # The same phase shift in all five pairs adds 2 µs of active time
+        # and 1 µs of work from the extra instrumented transfer.
+        for row in self.rows[7::2]:
+            row.update(active_us=7921196, sky_transfers=119, sky_total_us=119 * 5001,
+                       work_total_us=595478)
+        self.assertEqual(self.review(), [])
+        for row in self.rows[1::2]:
+            row["active_us"] += 1
+            row["work_total_us"] += 1
+        self.assertEqual(self.review(), ["active_us", "work_adjusted_us", "work_nontransfer_us"])
+
+    def test_boundary_in_one_pair_does_not_mask_four_combined_losses(self):
+        # First two runs add 500 µs on each of 118 non-transfer frames.
+        # Next two add the same cost on transfer frames instead. Neither
+        # individual component changes at the median, but combined work does.
+        for row in self.rows:
+            row.update(active_us=7920000, frame_p50_us=33000, frame_p95_us=33000,
+                       sky_transfers=118, sky_total_us=590000, sky_p50_us=5000,
+                       sky_p95_us=5000, sky_max_gap_us=99000, work_total_us=830000, work_p95_us=6000)
+        for row in self.rows[1:8:2]:
+            row["work_total_us"] += 59000
+        for row in self.rows[5:8:2]:
+            row.update(sky_total_us=649000, sky_p50_us=5500, sky_p95_us=5500, work_p95_us=6500)
+        self.assertEqual(self.review(), ["work_total_us"])
+        # Only the fifth candidate crosses the window boundary.
+        self.rows[-1].update(sky_transfers=119, sky_total_us=595000, work_total_us=835000)
+        self.assertEqual(self.review(), ["work_adjusted_us"])
 
     def test_count_change_cannot_hide_extra_work_or_slower_transfers(self):
         for row in self.rows[1:6:2]:
             row.update(sky_transfers=121, sky_total_us=121 * 5560)
         # Same total work despite one fewer transfer.
-        self.assertEqual(self.review(), ["work_nontransfer_us"])
+        self.assertEqual(self.review(), ["work_adjusted_us", "work_nontransfer_us"])
         for row in self.rows[1:6:2]:
             row.update(sky_total_us=121 * 5660, work_total_us=271680 + 121 * 5660,
                        sky_p50_us=5660, sky_p95_us=5700)
-        self.assertEqual(self.review(), ["sky_p50_us", "sky_p95_us", "sky_mean_us"])
+        self.assertEqual(self.review(), ["sky_p50_us", "sky_p95_us", "work_adjusted_us", "sky_mean_us"])
+
+    def test_overrun_count_agrees_with_work_ranks_and_sum(self):
+        row = self.rows[1]
+        row.update(overruns=239, work_total_us=830000, work_p95_us=6000)
+        with self.assertRaisesRegex(ValueError, "overruns"):
+            self.review()
+        # With 240 samples the 228th value is p95. Exactly 12 later
+        # samples can exceed the frame budget while p95 still equals it.
+        row.update(overruns=12, work_p95_us=33000, work_total_us=1500000)
+        self.assertEqual(self.review(), [])
+        row["work_p95_us"] = 33001
+        with self.assertRaisesRegex(ValueError, "overruns"):
+            self.review()
+        row["overruns"] = 13
+        self.assertEqual(self.review(), [])
+        row.update(overruns=239, work_total_us=830000)
+        with self.assertRaisesRegex(ValueError, "work total"):
+            self.review()
+
+    def test_impossible_transfer_and_frame_timing_summaries(self):
+        row = self.rows[1]
+        row.update(sky_transfers=118, sky_p50_us=5000, sky_p95_us=5000, sky_total_us=59000)
+        with self.assertRaisesRegex(ValueError, "sky total"):
+            self.review()
+        # 113 values at most 5 ms and the final five at most 33 ms
+        # (zero overruns) leave at most 730 ms across the 118 pushes.
+        row["sky_total_us"] = 730001
+        with self.assertRaisesRegex(ValueError, "sky total"):
+            self.review()
+        row.update(sky_transfers=1, sky_p95_us=5001, sky_total_us=5000, sky_max_gap_us=4080000)
+        with self.assertRaisesRegex(ValueError, "percentiles"):
+            self.review()
+        row.update(sky_p95_us=5000, frame_p50_us=71000, frame_p95_us=72000)
+        with self.assertRaisesRegex(ValueError, "active window"):
+            self.review()
+        # At most 33 ms of work per frame, but the last 13 frames must
+        # each also include at least 1 ms of pacing.
+        row.update(frame_p50_us=33000, frame_p95_us=34000, work_p95_us=33000,
+                   work_total_us=7920000, active_us=7932999)
+        with self.assertRaisesRegex(ValueError, "active window"):
+            self.review()
 
     def test_gap_accounts_for_both_ends_and_work_includes_nonpush_frames(self):
         row = self.rows[1]

@@ -138,6 +138,9 @@ public:
     /** Optionally treat one app-specific shortcut as Escape. Disabled by default. */
     void setBackKey(uint8_t key) { m_backKey = key; }
 
+    /** Opt in to brief, isolated matrix Space taps for a view toggle only. */
+    void setSpaceCapture(bool enabled);
+
     /** Wait for both Back keys to come up and for any pre-G0 events to drain. */
     bool isBackActive() const { return isKeyDown(Key::ESCAPE) || m_backFnHeld || m_queuedAtG0; }
 

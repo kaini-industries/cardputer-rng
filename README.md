@@ -2,7 +2,7 @@
 
 Generate a 256-byte random key on the original M5Stack Cardputer, v1.1 or ADV and print one or two matching pads over the Grove port. Choose **00–49** or **1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ**. Key generation, coin flips and dice work on battery without a printer or network connection.
 
-**This branch is a preview.** All three models use one image. Testing so far covers simulated boards. Stable release requires a [physical ADV comparison](test/adv_benchmark/README.md) against [v0.8](https://github.com/kaini-industries/cardputer-rng/releases/tag/v0.8), the existing ADV-only release.
+**This branch is a preview.** All three models use one image. Automated tests cover simulated boards. Preview 4 still needs hands-on testing. Stable release requires a [physical ADV comparison](test/adv_benchmark/README.md) against [v0.8](https://github.com/kaini-industries/cardputer-rng/releases/tag/v0.8), the existing ADV-only release.
 
 [Launcher BIN](bin/cardputer-adv/firmware.bin) · [Standalone files](bin/cardputer-adv/) · [Install](#install) · [Grove printing](#print-a-pad-over-grove) · [Controls](#controls) · [Build and test](#build-and-test) · [Implementation and release plan](docs/universal-firmware.md)
 
@@ -12,18 +12,19 @@ Generate a 256-byte random key on the original M5Stack Cardputer, v1.1 or ADV an
 | [v1.1 K132-V11](https://docs.m5stack.com/en/core/Cardputer_v1.1) | Matrix | Hardware RNG skyline | Technical details |
 | [ADV](https://docs.m5stack.com/en/core/Cardputer-Adv) | TCA8418 | Night Relay | Still view with live labels |
 
-On the original and v1.1, **Space** shows the RNG source, Bluetooth controller status, motion sensor availability and draw size. The controller runs without pairing. **Enter** generates immediately and **backtick** restores your menu selection.
+On the original and v1.1, tap **E** to see the sun rise over the city. Hold **Shift** while pressing **E** to skip the sunrise. **Space** opens [technical details](docs/entropy-sources.md) at any time, including during the sunrise. Press **Space** again for the settled skyline. **Enter** generates a key and **backtick** restores your menu selection.
 
 ![Simulated original Cardputer showing the hardware RNG skyline](docs/images/original-sources-skyline.png)
 
-## Changes in the third universal preview
+## Changes in the fourth universal preview
 
-- The original and v1.1 remember **Back** during a redraw even if you press Shift or Ctrl before the screen updates. The first press takes effect at the next input check. The 4 ms scanner waits for two released samples before accepting another Back.
-- After changing format with **Space**, you can release it and tap **Enter** quickly to replace the result. Overlapping Enter with P or U still preserves the key and remaining print allowance.
-- On a warm restart, the ADV checks that the keyboard reader enabled interrupts during this boot. A failed check stops startup with a keyboard error.
-- The [ADV benchmark](test/adv_benchmark/README.md) separates display transfer time from other work, accounts for a redraw crossing the measurement boundary and rejects inconsistent timing records.
+- On the original and v1.1, the sun rises once in 0.8 seconds. The chip and radio icons identify the hardware RNG and Bluetooth controller. The sunrise uses no random bytes and shows no sensor activity.
+- A brief break in a held **Back** press can no longer let **Enter** select another item. The matrix scanner also filters brief rebounds after release.
+- Sources remembers short **Space** taps between frames. A clean release between **Space** and **Enter** on a result also works across a slow redraw. Overlaps still block replacement and output confirmations still require separate presses.
+- At startup the ADV checks the keyboard controller and the ESP32-S3 interrupt configuration. A failed check stops startup with a keyboard error.
+- The [ADV benchmark](test/adv_benchmark/README.md) compares total work even when a redraw crosses a measurement boundary. It allows clock rounding and rejects inconsistent timing reports.
 
-On both matrix models, only **N** and **Back** are saved between screen updates. Hold Enter long enough for a screen update, then release it. For two levels of navigation, wait for the first screen change before pressing Back again.
+On both matrix models, **N** and **Back** are saved between screen updates. Only Sources also saves **Space**. Hold **Enter** long enough for a screen update, then release it. For two levels of navigation, wait for the first screen change before pressing **Back** again.
 
 ## Night Relay on the ADV
 
@@ -64,7 +65,7 @@ Back up your device before changing firmware. Use files from one preview build. 
 
 Copy `Cardputer-RNG-Universal-Preview.bin` or the branch's [firmware.bin](bin/cardputer-adv/firmware.bin) to your SD card. Install it from [Launcher](https://github.com/bmorcelli/Launcher) and leave **Boot to Launcher** enabled. The app runs from internal flash once installed. The standalone flash and PlatformIO upload instructions below replace Launcher.
 
-The checked-in app uses **756,256 bytes**, leaving **30,176 bytes free** in a 768 KiB slot. Slot sizes depend on your installed apps. Check the image with `python3 tools/verify_firmware.py --slot-size 0xc0000 bin/cardputer-adv` from the project root. Substitute your slot size in bytes if it differs.
+The checked-in app uses **757,072 bytes**, leaving **29,360 bytes free** in a 768 KiB slot. Slot sizes depend on your installed apps. Check the image with `python3 tools/verify_firmware.py --slot-size 0xc0000 bin/cardputer-adv` from the project root. Substitute your slot size in bytes if it differs.
 
 ### Standalone installation
 
@@ -236,7 +237,7 @@ On a Cardputer ADV, a temporary **v0.4** test build fed switch events through th
 
 - Boot on battery and watch the rain give way to the menu. Boot again over USB and hold **Enter** during the rain. The menu should stay on **Generate Key** without starting a request.
 - Restart from Launcher and try a warm reset. Check that the first fresh **Enter** works after each boot. If you see **Board unclear. Power cycle** or a keyboard error, turn off the device, disconnect USB and accessories, and restart. Record any recurring error and the board revision.
-- Highlight **Roll Dice**, tap **E**, then try **Space** twice. Check the technical details on the original or v1.1. On the ADV, the labels should keep updating while the trails are hidden. Tap backtick and check that **Roll Dice** stays selected. Reopen Sources and tap **Enter** to generate a disposable key.
+- Highlight **Roll Dice**, tap **E**, then try **Space** twice. On the original or v1.1, try a quick Space during sunrise. Check the four details rows, then return to the settled skyline. Try **Shift + E** from the menu to skip motion. On the ADV, check the first key after a cold boot and a Launcher restart. The labels should keep updating while the trails are hidden. Tap backtick and check that **Roll Dice** stays selected. Reopen Sources and tap **Enter** to generate a disposable key.
 - Try a single flip, then press **Space** and play a match. Check that a rematch resets the scores before the first flip lands.
 - Highlight d6, press **2**, and check the sum. Reroll with **Enter**. Tap **backtick** for the picker, press **Enter** for one die, then tap **backtick** twice to reach the menu.
 - Generate disposable results at rest and in motion. Expect a plain header on both originals and `+IMU` only when reports contributed on the ADV. Switch formats and verify that the fingerprint stays fixed.
