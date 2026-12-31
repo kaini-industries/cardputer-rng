@@ -28,11 +28,20 @@ def test_keyboard(flags, sources, tmp):
         subprocess.run([flags[0], *includes, *flags[1:], "-funsigned-char", "-x", "c++",
                         "-fsyntax-only", "-"], check=True, text=True,
                        input=f"#include <{first}>\n#include <{second}>\n")
-    subprocess.run([flags[0], *includes, *flags[1:], "-funsigned-char",
-                    HOST / "keyboard.cpp", *sources, *reader, "-o", exe], check=True)
+    # Link the timing sweep to exactly the same keyboard and app objects.
+    compile_flags = [flags[0], *includes, *flags[1:], "-funsigned-char"]
+    objects = []
+    for i, source in enumerate([*sources, *reader]):
+        obj = Path(tmp) / f"keyboard-{i}.o"
+        subprocess.run([*compile_flags, "-c", source, "-o", obj], check=True)
+        objects.append(obj)
+    subprocess.run([*compile_flags, HOST / "keyboard.cpp", *objects, "-o", exe], check=True)
     subprocess.run([exe], check=True)
     # Give each board a fresh boot, including the global M5 and scene objects.
     subprocess.run([exe, "--original"], check=True)
+    timed = Path(tmp) / "matrix_timing"
+    subprocess.run([*compile_flags, HOST / "matrix_timing.cpp", *objects, "-o", timed], check=True)
+    subprocess.run([timed], check=True)
 
 
 def main():
@@ -76,6 +85,11 @@ def main():
                         subprocess.run([exe, model, stage], check=True)
                 print("Radio loss halted both boards across all 10 scenarios.", flush=True)
         test_keyboard(flags, firmware, tmp)
+        board = Path(tmp) / "board"
+        subprocess.run([flags[0], "-I" + str(HOST / "board_stubs"), *flags[1:],
+                        HOST / "board.cpp", GFX / "cardgfx_hal.cpp", "-o", board], check=True)
+        subprocess.run([board], check=True)
+        subprocess.run([board, "--original"], check=True)
 
 
 if __name__ == "__main__":

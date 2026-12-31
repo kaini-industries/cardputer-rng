@@ -20,7 +20,7 @@ bool init(uint8_t rotation, uint8_t brightness) {
 
     // 1. Initialize display hardware
     if (!HAL::init(rotation, brightness)) {
-        s_initError = "Display init failed";
+        s_initError = HAL::initError();
         return false;
     }
 
@@ -71,6 +71,7 @@ uint32_t tick() {
 }
 
 void shutdown() {
+    s_inputManager.shutdown();
     HAL::clear();
     // Volatile writes keep the wipe observable even immediately before free().
     volatile uint16_t* pixels = s_framebuffer.buffer();

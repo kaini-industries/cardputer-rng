@@ -113,10 +113,12 @@ class FirmwareTests(unittest.TestCase):
         self.assertEqual(shlex.split(output.getvalue()), [f'-DCARDPUTER_SOURCE_SHA256="{self.source}"'])
 
     def test_benchmark_image_is_never_packaged(self):
-        (self.build / "firmware.bin").write_bytes(image(True, self.marker + b"ADV-BENCH-v1"))
-        with self.assertRaisesRegex(ValueError, "benchmark"):
-            fw.verify(self.build, self.out, self.ota)
-        self.assertFalse(self.out.exists())
+        for marker in (b"ADV-BENCH-v1", fw.BENCHMARK_SCHEMA.encode()):
+            with self.subTest(marker=marker):
+                (self.build / "firmware.bin").write_bytes(image(True, self.marker + marker))
+                with self.assertRaisesRegex(ValueError, "benchmark"):
+                    fw.verify(self.build, self.out, self.ota)
+                self.assertFalse(self.out.exists())
 
     def prepare_preview(self):
         raw = fw.ROOT / ".pio/build/cardputer-adv"

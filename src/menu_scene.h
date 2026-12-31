@@ -70,7 +70,8 @@ public:
         menuList.setOnSelect([](uint8_t index, const char*) {
             // The focused list receives Enter before the scene sees E.
             const auto& keys = CardGFX::input();
-            if (keys.isBackActive() || keys.isKeyDown('e') || keys.isKeyDown('E')) return;
+            if (keys.isBackActive() || keys.isKeyDown('e') || keys.isKeyDown('E') ||
+                UI::movingSelection(keys)) return;
             switch (index) {
                 case 0: CardGFX::scenes().pushByName("rng"); break;
                 case 1: CardGFX::scenes().pushByName("coin", Transition::SlideLeft); break;

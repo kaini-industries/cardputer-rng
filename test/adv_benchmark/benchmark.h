@@ -1,6 +1,7 @@
 // Appended to main.cpp in each disposable copy, after applicationSetup and applicationLoop.
 #include <algorithm>
 #include <esp_heap_caps.h>
+#include <esp_random.h>
 
 namespace Bench {
 enum class Step {
@@ -9,9 +10,11 @@ enum class Step {
 };
 Step step = Step::Boot;
 constexpr unsigned ACTIVE = 240, STILL = 65;
-uint32_t frames[ACTIVE], sky[ACTIVE];
+uint32_t frames[ACTIVE], work[ACTIVE], sky[ACTIVE];
 unsigned draws, cancelled, exports, activeCount, stillCount, stillTransfers, skyCount, warmup;
 uint32_t started, pressed, visible, startupUs, sourcesUs, cancelUs, generateUs, activeUs, skyTotal;
+uint32_t frameStart, activeStart, previousSky, maxGap, workTotal;
+unsigned overruns;
 bool touched, unexpectedTransfer;
 const char* failure;
 
@@ -46,6 +49,15 @@ unsigned inject() {
     return 1;
 }
 
+// Measure through the final draw, before the frame limiter consumes spare time.
+void workComplete() {
+    if (step != Step::Active) return;
+    const auto elapsed = micros() - frameStart;
+    work[activeCount] = elapsed;
+    workTotal += elapsed;
+    if (elapsed > CardGFX::FRAME_TIME_MS * 1000) ++overruns;
+}
+
 void transfer(int x, int y, int w, int h, uint32_t begin, uint32_t end) {
     visible = end;
     if (step == Step::Still) ++stillTransfers;
@@ -56,6 +68,8 @@ void transfer(int x, int y, int w, int h, uint32_t begin, uint32_t end) {
     }
     sky[skyCount++] = end - begin;
     skyTotal += end - begin;
+    maxGap = std::max(maxGap, end - previousSky);
+    previousSky = end;
 }
 
 void finish(const char* error) {
@@ -76,18 +90,24 @@ void report() {
     unsigned freeHeap = heap_caps_get_free_size(caps);
     unsigned minHeap = heap_caps_get_minimum_free_size(caps);
     unsigned largest = heap_caps_get_largest_free_block(caps);
-    Serial.print("{\"schema\":\"ADV-BENCH-v1\",\"image\":\"" BENCH_IMAGE "\",");
+    Serial.print("{\"schema\":\"" BENCH_SCHEMA "\",\"image\":\"" BENCH_IMAGE "\",");
     if (failure) {
         Serial.printf("\"ok\":false,\"error\":\"%s\"}\n", failure);
         return;
     }
     std::sort(frames, frames + activeCount);
+    std::sort(work, work + activeCount);
     std::sort(sky, sky + skyCount);
-    Serial.print("\"source_sha256\":\"" BENCH_SOURCE "\",\"ok\":true,");
+    // Independent boot identifier sampled only after the timed test and key wipe.
+    Serial.printf("\"run_id\":\"%08x%08x\",", unsigned(esp_random()), unsigned(esp_random()));
+    Serial.print("\"source_sha256\":\"" BENCH_SOURCE "\",\"ok\":true,"
+                 "\"instrumented_source_sha256\":\"" CARDPUTER_SOURCE_SHA256 "\",");
     Serial.printf("\"startup_us\":%u,\"sources_us\":%u,\"cancel_us\":%u,\"generate_us\":%u,",
                   startupUs, sourcesUs, cancelUs, generateUs);
     Serial.printf("\"active_frames\":%u,\"active_us\":%u,\"frame_p50_us\":%u,\"frame_p95_us\":%u,",
                   activeCount, activeUs, percentile(frames, activeCount, 50), percentile(frames, activeCount, 95));
+    Serial.printf("\"work_total_us\":%u,\"work_p95_us\":%u,\"overruns\":%u,\"sky_max_gap_us\":%u,",
+                  workTotal, percentile(work, activeCount, 95), overruns, maxGap);
     Serial.printf("\"sky_transfers\":%u,\"sky_total_us\":%u,\"sky_p50_us\":%u,\"sky_p95_us\":%u,",
                   skyCount, skyTotal, percentile(sky, skyCount, 50), percentile(sky, skyCount, 95));
     Serial.printf("\"still_frames\":%u,\"still_transfers\":%u,\"free_heap_bytes\":%u,"
@@ -96,7 +116,7 @@ void report() {
     Serial.printf("\"cancel_draws\":%u,\"result_draws\":%u,\"exports\":%u}\n", cancelled, draws, exports);
 }
 
-void advance(uint32_t elapsed) {
+void advance(uint32_t end) {
     if (!running || !btStarted() || !M5.Imu.isEnabled()) return finish("hardware");
     if (touched || exports) return finish("unexpected input or output");
     if (micros() - started > 30000000) return finish("timeout");
@@ -123,10 +143,12 @@ void advance(uint32_t elapsed) {
         case Step::Active:
             if (scene != &sourcesScene || !sourcesScene.benchLive(false)) return finish("active IMU");
             if (unexpectedTransfer) return finish("unexpected sky region");
-            frames[activeCount++] = elapsed;
-            activeUs += elapsed;
+            if (!work[activeCount]) return finish("missing work timer");
+            frames[activeCount++] = end - frameStart;
             if (activeCount == ACTIVE) {
                 if (!skyCount) return finish("no sky transfers");
+                activeUs = end - activeStart;
+                maxGap = std::max(maxGap, end - previousSky);
                 step = Step::Space;
             }
             break;
@@ -187,7 +209,9 @@ void loop() {
         return;
     }
     Bench::visible = 0;
-    const auto begin = micros();
+    Bench::frameStart = micros();
+    if (Bench::step == Bench::Step::Active && !Bench::activeCount)
+        Bench::activeStart = Bench::previousSky = Bench::frameStart;
     applicationLoop();
-    Bench::advance(micros() - begin);
+    Bench::advance(micros());
 }

@@ -28,6 +28,19 @@ public:
     }
 
     void onTick(uint32_t) override {
+        // The ADV delivers one switch event per frame. A second key may still
+        // be queued when Enter first arrives. Keep the current key and its
+        // print allowance intact until an isolated press ends cleanly.
+        if (replacement != Replacement::None) {
+            const auto& keys = CardGFX::input();
+            if (!keys.allKeysUp()) {
+                if (!keys.isOnlyKeyDown(CardGFX::Key::ENTER)) replacement = Replacement::Cancelled;
+                return;
+            }
+            const bool replace = replacement == Replacement::Held && keys.isKeyReleased(CardGFX::Key::ENTER);
+            replacement = Replacement::None;
+            if (replace) start();
+        }
         if (session.status() == State::Generating) {
             session.tick();
             if (session.status() == State::Ready) {
@@ -67,6 +80,7 @@ public:
             return true;
         }
         if (session.status() == State::Generating) return false;
+        if (replacement != Replacement::None) return true;
         if (flow != Flow::Idle && flow != Flow::Notice) {
             if (event.isDown() && (key == 'n' || key == 'N')) {
                 if (flow == Flow::UsbSending) {
@@ -85,7 +99,8 @@ public:
             return true;
         }
         if (event.isDown() && key == Key::ENTER) {
-            start();
+            replacement = input().isOnlyKeyPressed(key) && !input().isBackActive()
+                        ? Replacement::Held : Replacement::Cancelled;
             return true;
         }
         if (session.status() != State::Ready) return false;
@@ -163,6 +178,8 @@ private:
     DisplayMode mode = DisplayMode::OTP;
     size_t page = 0;
     enum class Flow { Idle, UsbPrompt, ReleaseP, PrintPrompt, UsbSending, Printing, Testing, Notice };
+    enum class Replacement { None, Held, Cancelled };
+    Replacement replacement = Replacement::None;
     UsbExport port;
     PadPrinter printer;
     DisplayMode padMode = DisplayMode::OTP;
@@ -200,6 +217,7 @@ private:
         port.cancel();
         printer.cancel();
         flow = Flow::Idle;
+        replacement = Replacement::None;
         promptKey = 0;
     }
 

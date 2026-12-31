@@ -16,6 +16,13 @@ On the original and v1.1, **Space** shows the RNG source, Bluetooth controller s
 
 ![Simulated original Cardputer showing the hardware RNG skyline](docs/images/original-sources-skyline.png)
 
+## Changes in the second universal preview
+
+- The original and v1.1 sample their keyboards every 4 ms between display updates. Short **N** and **backtick** presses are saved for the next input check, even during a redraw. The ADV keeps its interrupt-driven keyboard.
+- On the result screen, press and release **Enter** alone to replace the key. If another key overlaps, the current result and remaining print allowance are preserved. Back still clears the result.
+- Startup checks the keyboard wiring before enabling the reader. If you see **Board unclear. Power cycle**, turn the device off, disconnect USB and accessories, then restart. If it persists, record the model and how you started the app.
+- The [ADV benchmark](test/adv_benchmark/README.md) now checks animation cadence, gaps, rendering work, timing and free memory across five distinct pairs. Measurements from the first preview use an older format.
+
 ## Night Relay on the ADV
 
 Press **E** from any main menu choice to open [Entropy Sources](docs/entropy-sources.md). Mint slashes from the left tower mark fresh accelerometer reports. Paired pink dots from the right mark gyroscope reports. When both sensors report in the same 200 ms interval, a white line joins the two halves of the sun.
@@ -24,7 +31,7 @@ Press **E** from any main menu choice to open [Entropy Sources](docs/entropy-sou
 
 **Space** toggles a still view with live status labels. **Enter** starts key generation immediately. **Backtick** returns to your previous menu choice.
 
-Sensors can report even when the ADV is sitting still. Night Relay shows recent activity without estimating entropy or key strength. The animation uses the existing sensor poll and draws no random bytes.
+Sensors can report even when the ADV is sitting still. **IDLE** means there were no recent reports, which can include failed reads. **OFF** means the IMU is disabled or did not initialize. Night Relay shows recent activity without estimating entropy or key strength. The animation uses the existing sensor poll and draws no random bytes.
 
 [Download the v0.8 screenshots](https://github.com/kaini-industries/cardputer-rng/releases/download/v0.8/cardputer-adv-v0.8-screenshots.zip) at the ADV’s native 240 × 135 resolution. The previews use simulated data.
 
@@ -55,7 +62,7 @@ Back up your device before changing firmware. Use files from one preview build. 
 
 Copy `Cardputer-RNG-Universal-Preview.bin` or the branch's [firmware.bin](bin/cardputer-adv/firmware.bin) to your SD card. Install it from [Launcher](https://github.com/bmorcelli/Launcher) and leave **Boot to Launcher** enabled. The app runs from internal flash once installed. The standalone flash and PlatformIO upload instructions below replace Launcher.
 
-The checked-in app uses **753,744 bytes**, leaving **32,688 bytes free** in a 768 KiB slot. Slot sizes depend on your installed apps. Check the image with `python3 tools/verify_firmware.py --slot-size 0xc0000 bin/cardputer-adv` from the project root. Substitute your slot size in bytes if it differs.
+The checked-in app uses **755,904 bytes**, leaving **30,528 bytes free** in a 768 KiB slot. Slot sizes depend on your installed apps. Check the image with `python3 tools/verify_firmware.py --slot-size 0xc0000 bin/cardputer-adv` from the project root. Substitute your slot size in bytes if it differs.
 
 ### Standalone installation
 
@@ -129,7 +136,7 @@ Press **Space** in print setup to choose the format. **1** or **2** sets the cop
 
 - **Read the slip.** The eight hex characters match the key fingerprint on screen. `N` gives the number of accepted pairs or symbols. The number before `|` is the one-based position of the first item on that row. Numeric rows hold eight pairs. Alphanumeric rows hold twenty symbols in groups of five. The final row can be shorter.
 - **Check delivery.** The [printer code](src/pad_printer.cpp) sends one line at a time with ESC/POS initialization and a paper feed between copies. The connection is transmit-only. “Sent” confirms local UART output only. Check the matching `END` fingerprint, the count, and every row on both slips. Destroy incomplete or mismatched sets and generate a fresh key.
-- **Two attempts per key.** You can send two identical copies together or send one twice. Each copy counts from its first write, even if interrupted or the printer has no paper. The format locks after the first attempt. Test slips don't count. There is no automatic retry. Press **Enter** on the key screen for a fresh key.
+- **Two attempts per key.** You can send two identical copies together or send one twice. Each copy counts from its first write, even if interrupted or the printer has no paper. The format locks after the first attempt. Test slips don't count. There is no automatic retry. Press and release **Enter** alone on the key screen for a fresh key.
 
 Treat the two slips as copies of a single pad. Use each position only once. All views come from the same 256 bytes. Keep the printer, wiring, and paper private. USB export is separate and sends the underlying key, so avoid it for paper-only use. The firmware prints pad material only and does not encode or decode messages.
 
@@ -150,7 +157,7 @@ Use **`;`** to move up and **`.`** to move down. Hold either key to repeat. **En
 | Die picker | Choose d4, d6, d8, d10, d12, d20, or d100. Press **Enter** for one die or **2** for a pair. | Returns to the main menu. |
 | Dice result | **Enter** rerolls the same number and size of dice. **Space** opens the die picker. | Returns to the die picker. Press again for the main menu. |
 | Generate Key | Generation starts immediately. | Cancels generation, clears the partial result, and returns to the menu. |
-| Key display | **Space** changes format. **Comma** and **slash** change pages. **P** opens print setup. **Enter** replaces the result. | Clears the result and returns to the menu. |
+| Key display | **Space** changes format. **Comma** and **slash** change pages. **P** opens print setup. Press and release **Enter** alone to replace the result. | Clears the result and returns to the menu. |
 | Grove Print | **Space** changes format. **1/2** selects copies. **B** changes baud. **T** sends a test. **Y** prints. **N** cancels or stops. | Stops printing, clears the result and returns to the menu. |
 | USB export | Press and release **U** alone, then **Y** alone to confirm. **N** cancels or stops and keeps the result. | Stops the export, clears the result, and returns to the menu. |
 
@@ -230,8 +237,9 @@ On a Cardputer ADV, a temporary **v0.4** test build fed switch events through th
 - Try a single flip, then press **Space** and play a match. Check that a rematch resets the scores before the first flip lands.
 - Highlight d6, press **2**, and check the sum. Reroll with **Enter**. Tap **backtick** for the picker, press **Enter** for one die, then tap **backtick** twice to reach the menu.
 - Generate disposable results at rest and in motion. Expect a plain header on both originals and `+IMU` only when reports contributed on the ADV. Switch formats and verify that the fingerprint stays fixed.
-- Try cancelling, regenerating, and leaving the key screen. Check that USB stays quiet until confirmation.
+- Try Enter together with P and then with U on the key screen. Verify the fingerprint stays fixed and no output starts. Release all keys, then press and release Enter alone to replace the result. Check that Back still clears it.
 - Follow the [Grove test](#test-first). With disposable data, compare two numeric slips, check that a third is blocked, then generate a new key for an alphanumeric pair. Stop a job with **N** and verify no further rows start.
+- Try stopping an already confirmed disposable transfer with a short N tap. Try again with backtick and check that the menu returns. Bytes already submitted cannot be recalled.
 - To compare all four exported formats, close other serial monitors and run `python tools/check_device.py --port PORT` with pyserial installed. Use fresh disposable results only. The checker prints aggregate counts and saves no key data.
 
 ## Changes in v0.5

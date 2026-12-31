@@ -31,6 +31,7 @@ LAYOUT = (
 TABLE_OFFSET = 0x8000
 OTA_SHA256 = "f94c5d786a7a8fab06ac5d10e33bf37711a6697636dc037559ea19cc410a17f0"
 SOURCE_TAG = b"cardputer-source-sha256:"
+BENCHMARK_SCHEMA = "ADV-BENCH-v2"
 SOURCE_SUFFIXES = {
     ".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inc", ".inl",
     ".ipp", ".tpp", ".ino", ".s", ".asm", ".ld",
@@ -144,7 +145,7 @@ def verify(build, package=None, boot_app0=None, *, release=None, slot_size=None)
     check_image("bootloader.bin", images["bootloader.bin"], TABLE_OFFSET)
     app = images["firmware.bin"]
     check_image("firmware.bin", app, parts["app0"]["size"])
-    if b"ADV-BENCH-v1" in app:
+    if b"ADV-BENCH-v" in app:
         raise ValueError("firmware.bin contains benchmark instrumentation. Rebuild the shipping firmware")
     # A Launcher installation can have a smaller slot than standalone app0.
     # Count the whole file, including alignment padding and the appended digest.

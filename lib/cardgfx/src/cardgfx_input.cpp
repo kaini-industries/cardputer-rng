@@ -4,8 +4,124 @@
 #include <utility/Adafruit_TCA8418/Adafruit_TCA8418_registers.h>
 #endif
 #include <cstring>
+#if defined(ARDUINO_ARCH_ESP32) || __has_include(<esp_timer.h>)
+#include <esp_timer.h>
+#include <utility/Keyboard/KeyboardReader/IOMatrix.h>
+#include <atomic>
+#define CARDGFX_MATRIX_TIMER
+#endif
 
 namespace CardGFX {
+
+#ifdef CARDGFX_MATRIX_TIMER
+namespace {
+// The K132 and K132-V11 have no event FIFO. Keep a separate, preallocated
+// physical scan list so the timer never mutates the keyboard's frame snapshot.
+class MatrixScanner : public IOMatrixKeyboardReader {
+public:
+    void begin() override {
+        _key_list.reserve(56);
+        IOMatrixKeyboardReader::begin();
+    }
+};
+
+class MatrixReader;
+MatrixReader* matrix = nullptr;
+std::atomic_flag scanning = ATOMIC_FLAG_INIT;
+
+class MatrixReader final : public KeyboardReader {
+    MatrixScanner scanner;
+    esp_timer_handle_t timer = nullptr;
+    static constexpr Point2D_t BACK{0, 0}, STOP{8, 3};
+    static constexpr uint8_t BACK_BIT = 1, STOP_BIT = 2;
+    uint8_t down = 0, pending = 0;
+    uint8_t single = 0;
+    bool overlap = false;
+
+    void sample() {
+        scanner.update();
+        const auto& keys = scanner.keyList();
+        // Reject a hidden chord even if both keys went up before the next
+        // frame. Ignore a continuing chord that the last frame already saw.
+        if (keys.size() > 1 && _key_list.size() < 2) overlap = true;
+        if (keys.size() == 1) {
+            const uint8_t id = 1 + keys[0].x + 14 * keys[0].y;
+            if (single && single != id) overlap = true;
+            single = id;
+        }
+        uint8_t now = 0;
+        for (const auto& key : keys) {
+            if (key == BACK) now |= BACK_BIT;
+            if (key == STOP) now |= STOP_BIT;
+        }
+        pending |= now & ~down;
+        down = now;
+    }
+
+    // Dispatch in timer task context. Never wait here. If the main thread
+    // owns the scanner it is already taking a fresh sample for this frame.
+    static void tick(void*) {
+        if (scanning.test_and_set(std::memory_order_acquire)) return;
+        if (matrix) matrix->sample();
+        scanning.clear(std::memory_order_release);
+    }
+
+    static void acquire() {
+        while (scanning.test_and_set(std::memory_order_acquire)) delay(1);
+    }
+
+public:
+    bool ambiguous = false;
+
+    void begin() override {
+        _key_list.reserve(56);
+        scanner.begin();
+        esp_timer_create_args_t args{};
+        args.callback = tick;
+        args.name = "matrix";
+        args.skip_unhandled_events = true;
+        if (esp_timer_create(&args, &timer) != ESP_OK) return;
+        if (esp_timer_start_periodic(timer, 4000) != ESP_OK) {
+            esp_timer_delete(timer);
+            timer = nullptr;
+            return;
+        }
+        acquire();
+        matrix = this;
+        scanning.clear(std::memory_order_release);
+    }
+
+    void update() override {
+        acquire();
+        sample();
+        _key_list = scanner.keyList();
+        // Replay only missed cancel edges. Never synthesize an affirmative
+        // action or a second tap for an already observed held switch.
+        if (pending & ~down & BACK_BIT) _key_list.push_back(BACK);
+        if (pending & ~down & STOP_BIT) _key_list.push_back(STOP);
+        pending = 0;
+        ambiguous = overlap;
+        overlap = false;
+        single = 0;
+        scanning.clear(std::memory_order_release);
+    }
+
+    void stop() {
+        if (!timer) return;
+        esp_timer_stop(timer);
+        // A callback already dispatched can still run after stop. Detach
+        // under the scan lock so it cannot touch a destroyed reader.
+        acquire();
+        matrix = nullptr;
+        scanning.clear(std::memory_order_release);
+        esp_timer_delete(timer);
+        timer = nullptr;
+    }
+
+    ~MatrixReader() override { stop(); }
+};
+} // namespace
+#endif
 
 InputManager::InputManager() {
     memset(m_keyCurrent, 0, sizeof(m_keyCurrent));
@@ -19,6 +135,12 @@ static bool readKeyboardRegister(uint8_t reg, uint8_t& value) {
 #endif
 
 bool InputManager::init() {
+#ifdef CARDGFX_MATRIX_TIMER
+    if (M5.getBoard() == m5::board_t::board_M5Cardputer) {
+        M5Cardputer.Keyboard.begin(std::make_unique<MatrixReader>());
+        return matrix != nullptr;
+    }
+#endif
 #ifdef TCA8418_REG_CFG
     // The ADV reader's begin() returns void, even if device setup failed.
     // Read back its 7x8 matrix and key interrupt enable without touching the FIFO.
@@ -30,6 +152,12 @@ bool InputManager::init() {
     }
 #endif
     return true;
+}
+
+void InputManager::shutdown() {
+#ifdef CARDGFX_MATRIX_TIMER
+    if (matrix) matrix->stop();
+#endif
 }
 
 static uint8_t navigationKey(uint8_t key) {
@@ -45,7 +173,16 @@ static uint8_t navigationKey(uint8_t key) {
 void InputManager::poll() {
     memcpy(m_keyPrevious, m_keyCurrent, sizeof(m_keyCurrent));
     memset(m_keyCurrent, 0, sizeof(m_keyCurrent));
-    M5Cardputer.update();
+#ifdef CARDGFX_MATRIX_TIMER
+    if (matrix) {
+        M5.update();
+        M5Cardputer.Keyboard.updateKeyList();
+        M5Cardputer.Keyboard.updateKeysState();
+    } else
+#endif
+    {
+        M5Cardputer.update();
+    }
     const bool g0 = M5Cardputer.BtnA.isPressed();
 
 #ifdef TCA8418_REG_CFG
@@ -74,6 +211,10 @@ void InputManager::poll() {
     // events. Releasing Ctrl or Shift can change a held key's character.
     m_wasAllUp = allKeysUp();
     m_heldCount = M5Cardputer.Keyboard.isPressed() + g0;
+#ifdef CARDGFX_MATRIX_TIMER
+    // Block both a clean press and a clean release on this frame.
+    if (matrix && matrix->ambiguous && m_heldCount < 2) m_heldCount = 2;
+#endif
     // M5Cardputer emits one word character per printable HID usage, in
     // order. Ctrl/Shift change that character while the usage stays fixed.
     auto character = state.word.begin();

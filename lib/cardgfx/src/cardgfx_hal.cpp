@@ -1,10 +1,31 @@
 #include "cardgfx_hal.h"
 #include <M5Cardputer.h>
+#include <utility/Adafruit_TCA8418/Adafruit_TCA8418_registers.h>
 
 namespace CardGFX {
 namespace HAL {
 
 static bool s_initialized = false;
+
+// M5GFX can report the matrix model if either ADV I2C line was low during
+// detection. On both matrix revisions G8/G9 feed high-impedance 74HC138
+// address inputs. Check that each follows its own weak pulls before letting
+// the reader drive any pins. A stuck line or an external pull-up fails closed.
+static bool matrixPinsFloat() {
+    m5gfx::gpio::pin_backup_t g8(GPIO_NUM_8), g9(GPIO_NUM_9);
+    const auto follows = [](bool a, bool b) {
+        using Mode = m5gfx::pin_mode_t;
+        m5gfx::pinMode(GPIO_NUM_8, a ? Mode::input_pullup : Mode::input_pulldown);
+        m5gfx::pinMode(GPIO_NUM_9, b ? Mode::input_pullup : Mode::input_pulldown);
+        m5gfx::delayMicroseconds(30);
+        return m5gfx::gpio_in(GPIO_NUM_8) == a && m5gfx::gpio_in(GPIO_NUM_9) == b;
+    };
+    const bool ok = follows(false, false) && follows(true, false)
+                 && follows(false, true) && follows(false, false);
+    g8.restore();
+    g9.restore();
+    return ok;
+}
 
 bool init(uint8_t rotation, uint8_t brightness) {
     if (s_initialized) return true;
@@ -18,8 +39,33 @@ bool init(uint8_t rotation, uint8_t brightness) {
     cfg.external_imu = false;
     cfg.external_rtc = false;
     cfg.external_display_value = 0;
-    M5Cardputer.begin(cfg, true);  // Enable the keyboard.
-    if (!M5.getDisplayCount()) return false;
+    // M5Unified 0.2.29 initializes once. Identify the board and start its
+    // internal bus before M5Cardputer can select a keyboard reader.
+    M5.begin(cfg);
+    if (!M5.getDisplayCount()) {
+        detail::startupError = "Display init failed";
+        return false;
+    }
+    const auto board = M5.getBoard();
+    const bool adv = board == m5::board_t::board_M5CardputerADV;
+    if (adv) {
+        // Read only the configuration register. Leave pending key events alone.
+        uint8_t value;
+        if (!M5Cardputer.In_I2C.readRegister(0x34, TCA8418_REG_CFG, &value, 1, 400000)) {
+            detail::startupError = "ADV keyboard unavailable";
+            return false;
+        }
+    } else if (board == m5::board_t::board_M5Cardputer) {
+        if (!matrixPinsFloat()) {
+            detail::startupError = "Board unclear. Power cycle";
+            return false;
+        }
+    } else {
+        detail::startupError = "M5 Cardputer required";
+        return false;
+    }
+    // InputManager installs the matrix reader separately on K132/K132-V11.
+    M5Cardputer.begin(cfg, adv);
 
     M5Cardputer.Display.setRotation(rotation);
     M5Cardputer.Display.setBrightness(brightness);
@@ -33,6 +79,7 @@ bool init(uint8_t rotation, uint8_t brightness) {
     delay(50);
 
     s_initialized = true;
+    detail::startupError = nullptr;
     return true;
 }
 

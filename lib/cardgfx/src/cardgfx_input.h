@@ -100,6 +100,7 @@ public:
      * Verify the keyboard initialized by M5Cardputer.begin().
      */
     bool init();
+    void shutdown();
 
     /**
      * Poll the keyboard. Call once per frame.

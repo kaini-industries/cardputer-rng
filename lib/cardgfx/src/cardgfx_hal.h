@@ -17,6 +17,11 @@ namespace CardGFX {
  */
 namespace HAL {
 
+    namespace detail {
+        inline const char* startupError = "Display init failed";
+    }
+    inline const char* initError() { return detail::startupError; }
+
     /**
      * Initialize the display hardware.
      * @param rotation 0-3 rotation value. 1 = landscape (default).

@@ -31,7 +31,7 @@ This loop shows the CardGFX framebuffer at 3× with simulated inputs. The [origi
 | A white line joining the two halves of a stripe | Both sources reported in the same 200 ms interval. The reports can arrive on different polls. |
 | A gap on one side | That source supplied no fresh report in that interval. Earlier marks finish their flight and fade. |
 
-Each mark reaches the sun in 600 ms. The receiving stripe steps down every 200 ms and wraps after eleven stripes. The newest arrival leaves two fading echoes. A source shows **LIVE** if it reported in any of the last six completed intervals. Otherwise it shows **IDLE**. **OFF** means the inertial measurement unit (IMU) is disabled. That clears both trails immediately.
+Each mark reaches the sun in 600 ms. The receiving stripe steps down every 200 ms and wraps after eleven stripes. The newest arrival leaves two fading echoes. A source shows **LIVE** if it reported in any of the last six completed intervals. Otherwise it shows **IDLE**. Failed reads can also lead to IDLE because the driver may stay enabled without returning fresh data. **OFF** means the inertial measurement unit (IMU) is disabled or failed to initialize. That clears both trails immediately. Neither label diagnoses a hardware fault.
 
 A stationary board can supply fresh reports. The lights show report activity without estimating entropy or key strength. There is no need to wait for a particular pattern. The [key generator](../src/key_session.h) draws eight 32-byte hardware blocks on request. The existing generation screen counts completed bytes and the result’s `+IMU` label indicates whether any sensor input contributed.
 

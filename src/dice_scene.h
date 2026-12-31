@@ -42,7 +42,8 @@ public:
         }
         diceList.setOnSelect([this](uint8_t index, const char*) {
             const auto& keys = CardGFX::input();
-            if (keys.isKeyDown(Key::SPACE) || keys.isBackActive() || keys.isKeyDown('2')) return;
+            if (keys.isKeyDown(Key::SPACE) || keys.isBackActive() || keys.isKeyDown('2') ||
+                UI::movingSelection(keys)) return;
             roll(index, false);
         });
         addWidget(&diceList, true);
@@ -80,11 +81,13 @@ public:
 
         if (selectingDie && event.key == '2') {
             const auto& keys = CardGFX::input();
-            if (!keys.isBackActive() && !keys.isKeyDown(Key::SPACE) && !keys.isKeyDown(Key::ENTER))
+            if (!keys.isBackActive() && !keys.isKeyDown(Key::SPACE) && !keys.isKeyDown(Key::ENTER) &&
+                !UI::movingSelection(keys))
                 roll(diceList.selected(), true);
             return true;
         }
         if (!selectingDie && hasResult && event.key == Key::ENTER) {
+            if (CardGFX::input().isKeyDown(Key::SPACE)) return true;
             roll(selectedDie, secondResult != 0);
             return true;
         }

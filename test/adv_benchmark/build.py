@@ -19,7 +19,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import verify_firmware as fw
 
 BASELINE = "508e1339c90bd123670d5e5676f4f12705281b7f"
-SCHEMA = "ADV-BENCH-v1"
+SCHEMA = fw.BENCHMARK_SCHEMA
 OUTPUT = ROOT / "release/adv-benchmark"
 IMAGES = ("baseline", "candidate")
 
@@ -55,16 +55,19 @@ def instrument(project, image, source):
     patch("src/main.cpp", "void setup() {", "void applicationSetup() {")
     patch("src/main.cpp", "void loop() {", "void applicationLoop() {")
     with (project / "src/main.cpp").open("a") as main:
-        main.write(f'\n#define BENCH_IMAGE "{image}"\n#define BENCH_SOURCE "{source}"\n')
+        main.write(f'\n#define BENCH_SCHEMA "{SCHEMA}"\n#define BENCH_IMAGE "{image}"\n#define BENCH_SOURCE "{source}"\n')
         main.write((HERE / "benchmark.h").read_text())
     shutil.copyfile(HERE / "hooks.h", project / "lib/cardgfx/src/bench_hooks.h")
-    for filename in ("lib/cardgfx/src/cardgfx_input.cpp", "lib/cardgfx/src/cardgfx_hal.cpp",
+    for filename in ("lib/cardgfx/src/cardgfx.cpp", "lib/cardgfx/src/cardgfx_input.cpp", "lib/cardgfx/src/cardgfx_hal.cpp",
                      "src/key_session.h", "src/pad_printer.cpp", "src/usb_export.cpp"):
         path = project / filename
         path.write_text('#include "bench_hooks.h"\n' + path.read_text())
 
+    frame = "s_sceneManager.processFrame(dt, s_inputManager, s_framebuffer, s_activeTheme);"
+    patch("lib/cardgfx/src/cardgfx.cpp", frame, frame + "\n    Bench::workComplete();")
     inputs = "lib/cardgfx/src/cardgfx_input.cpp"
-    patch(inputs, "M5Cardputer.update();", "M5Cardputer.update();\n    const auto count = Bench::inject();")
+    g0 = "const bool g0 = M5Cardputer.BtnA.isPressed();"
+    patch(inputs, g0, "const auto count = Bench::inject();\n    " + g0)
     patch(inputs, "m_heldCount = M5Cardputer.Keyboard.isPressed() + g0;", "m_heldCount = count + g0;")
     push = "M5Cardputer.Display.pushImage(x, y, w, h, buffer);"
     patch("lib/cardgfx/src/cardgfx_hal.cpp", push,

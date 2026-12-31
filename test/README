@@ -10,11 +10,20 @@ Run the following from the project root with Python 3.11 and Clang with C++20.
     python3 tools/package_preview.py --skip-build
     python3 tools/package_preview.py --verify release/universal-preview
 
-The seven C++ host suites use AddressSanitizer and UndefinedBehaviorSanitizer.
+The nine C++ host suites use AddressSanitizer and UndefinedBehaviorSanitizer.
 They compile the project's sources with synthetic peripherals in host/stubs
 and host/keyboard_stubs. The runner also checks both header include orders.
 Set CXX to choose a different compatible compiler. No board is required.
 
+  board.cpp      Compiles the actual display HAL and startup checks with
+                 simulated board signatures. Checks both supported families,
+                 unknown boards, partial, fixed and tied signals, missing ADV
+                 keyboards, pin restoration and one-time initialization.
+  matrix_timing.cpp
+                 Checks brief N and Back presses at every millisecond offset
+                 in 33 ms frames and during 66 ms redraws on the matrix.
+                 Exercises USB and Grove, held stops, hidden overlaps,
+                 timer initialization errors and callbacks after shutdown.
   key_session.cpp
                  Checks the eight hardware fills, independent accelerometer and
                  gyroscope reports, SHA-256 fingerprint and a known HMAC result,
@@ -60,6 +69,8 @@ Set CXX to choose a different compatible compiler. No board is required.
                  scoring, USB and printer confirmation, and keyboard cancellation.
                  Exercises the E shortcut, overlapping keys, Space, menu selection
                  restoration, cancellation and radio shutdown in Sources.
+                 Checks both orders of Enter chords, isolated replacement on
+                 release, navigation with Enter and Space during a reroll.
 
 test_firmware.py checks that packaging rejects incomplete releases, damaged
 or incompatible images, stale builds and oversized Launcher apps when a slot
@@ -70,7 +81,9 @@ SHA256SUMS. Use --raw-build DIR only for unpackaged builds. Build timestamps
 and paths can change binary hashes between builds. Preview tests compare the
 Launcher and ZIP images and reject benchmark firmware and stale metadata.
 
-test_compare_adv.py exercises tools/compare_adv.py with synthetic runs. For
+test_compare_adv.py exercises tools/compare_adv.py with synthetic runs.
+It checks cadence changes, long redraw gaps, overruns, repeated measurement
+IDs, mismatched instrumentation, paired slowdowns and baseline outliers. For
 the physical v0.8 comparison required before stable, see adv_benchmark/README.md.
 
 test_compare.py checks that the extended verifier rejects an empty fixture

@@ -13,6 +13,14 @@ constexpr int BAR = 13;
 constexpr int FOOT = SCREEN_H - BAR;
 constexpr int BODY = FOOT - BAR;
 
+// Enter is dispatched before printable navigation keys on the matrix.
+// A simultaneous move takes precedence over selecting the previous row.
+inline bool movingSelection(const InputManager& keys) {
+    return keys.isKeyPressed(Key::UP) || keys.isKeyPressed(Key::DOWN) ||
+           keys.isKeyPressed(';') || keys.isKeyPressed(':') ||
+           keys.isKeyPressed('.') || keys.isKeyPressed('>');
+}
+
 inline Theme nightTheme() {
     Theme t = Themes::Dark;
     t.bgPrimary   = rgb565(5, 8, 20);

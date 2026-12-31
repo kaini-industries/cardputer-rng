@@ -116,8 +116,8 @@ public:
         header.setBounds({0, 0, CardGFX::SCREEN_W, 20});
         header.setCenter("ENTROPY SOURCES");
         addWidget(&header);
-        // The original and v1.1 need only a static body. A temporarily
-        // unavailable ADV sensor must keep its Night Relay OFF state.
+        // The ADV keeps Night Relay, even without reports. A disabled IMU
+        // shows OFF. An enabled one with no recent reports shows IDLE.
         base.original = M5.getBoard() == m5::board_t::board_M5Cardputer;
         if (base.original) {
             base.setBounds({0, 20, CardGFX::SCREEN_W, UI::FOOT - 20});

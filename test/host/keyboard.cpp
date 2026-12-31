@@ -246,6 +246,18 @@ void testConsent() {
     for (int i = 0; i < 7; ++i) loop();
     assert(fillCount == 8 && fillBytes == KeySession::SIZE && Serial.sent.empty());
 
+    // Both press and release orders matter because the ADV reports only
+    // one switch per frame. No chord may discard the displayed result.
+    constexpr int p = 52;
+    for (int other : {p, u, space, period, fn, ctrl, shift, opt, alt}) {
+        expectNoSend({enter, other, -other, -enter});
+        expectNoSend({enter, other, -enter, -other});
+        expectNoSend({other, enter, -enter, -other});
+        expectNoSend({other, enter, -other, -enter});
+        for (int i = 0; i < 10; ++i) loop();
+        assert(fillCount == 8 && !Serial1 && Serial1.sent.empty());
+    }
+
     // The reader reports Y alone on frame three with N still queued.
     expectNoSend({u, -u, y, n, -n, -y});
     expectNoSend({u, -u, n, y, -y, -n});
@@ -579,6 +591,54 @@ void games() {
     assert(scenes().active() == &menuScene && menuScene.menuList.selected() == 0);
 }
 
+void overlappingEnter() {
+    const auto before = fillCount;
+    scan({down, enter});
+    scan();
+    assert(scenes().active() == &menuScene && menuScene.menuList.selected() == 1);
+    tap(down);
+    tap(enter);
+    scan({down, enter});
+    scan();
+    assert(diceScene.selectingDie && !diceScene.hasResult);
+    tap(enter);
+    scan({}, DiceScene::ANIM_TOTAL);
+    const auto reads = hardwareReads;
+    scan({space, enter});
+    scan();
+    assert(diceScene.selectingDie && hardwareReads == reads);
+    tap(back);
+    tap(up);
+    tap(up);
+    assert(menuScene.menuList.selected() == 0 && fillCount == before);
+    tap(enter);
+    scan({}, 7);
+    const auto complete = fillCount;
+    assert(complete == before + 8);
+    for (auto other : {p, u, space, down, fn, ctrl, shift}) {
+        scan({other, enter});
+        scan({enter});
+        scan();
+        scan({enter});
+        scan({enter, other});
+        scan({other});
+        scan();
+        scan({other});
+        scan({other, enter});
+        scan({enter});
+        scan({}, 10);
+        assert(fillCount == complete && Serial.sent.empty() && Serial1.sent.empty());
+    }
+    scan({enter}, 15);
+    assert(fillCount == complete);
+    scan({}, 8);
+    assert(fillCount == complete + 8);
+    scan({enter});
+    scan({enter, back});
+    scan();
+    assert(scenes().active() == &menuScene && fillCount == complete + 8);
+}
+
 void output() {
     const auto before = fillCount;
     tap(e);
@@ -654,6 +714,7 @@ void run() {
     assert(scenes().active() == &menuScene && !fillCount);
     sources();
     games();
+    overlappingEnter();
     output();
 
     const auto fills = fillCount;

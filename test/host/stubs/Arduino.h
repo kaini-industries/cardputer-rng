@@ -7,7 +7,17 @@
 using byte = uint8_t;
 inline uint32_t clockMs = 0;
 inline uint32_t millis() { return clockMs; }
-inline void delay(unsigned long ms) { clockMs += ms; }
+inline void (*clockTick)() = nullptr;
+inline void delay(unsigned long ms) {
+    if (!clockTick) {
+        clockMs += ms;
+        return;
+    }
+    while (ms--) {
+        ++clockMs;
+        clockTick();
+    }
+}
 
 inline struct SerialMock {
     bool connected = true;
